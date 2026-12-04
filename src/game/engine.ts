@@ -361,7 +361,7 @@ export class World {
           for (const [ox, oy, oz] of [
             [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0],
           ] as const) {
-            const nx = x + oy, ny = y + oy, nz = z + oz;
+            const nx = x + ox, ny = y + oy, nz = z + oz;
             const n = this.get(nx, ny, nz);
             if (!n) continue;
             // 电源直接供能
