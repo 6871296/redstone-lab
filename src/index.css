@@ -1,0 +1,212 @@
+/* 自托管字体：避免渲染阻塞的外部请求（fonts.googleapis.com 在国内不稳定） */
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url("/fonts/jetbrains-mono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+2190-21FF, U+2200-22FF;
+}
+@font-face {
+  font-family: "Press Start 2P";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/press-start-2p-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF;
+}
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* 暗夜情报站配色：深空蓝底 + 红石红点睛 */
+    --background: 222 47% 4%; /* #050810 */
+    --foreground: 210 20% 96%;
+    --card: 220 40% 9%; /* #0c1220 */
+    --card-foreground: 210 20% 96%;
+    --popover: 220 40% 11%; /* #111a2b */
+    --popover-foreground: 210 20% 96%;
+    --primary: 349 100% 55%; /* #FF1841 红石红 */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 219 32% 15%;
+    --secondary-foreground: 210 20% 92%;
+    --muted: 219 32% 13%;
+    --muted-foreground: 217 15% 58%;
+    --accent: 219 32% 17%;
+    --accent-foreground: 210 20% 96%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 219 32% 17%; /* #1a2540 */
+    --input: 219 32% 20%;
+    --ring: 349 100% 55%;
+    --radius: 0.375rem;
+    /* 信号语义色 */
+    --signal: 187 85% 53%; /* #22d3ee 青：运行/激活 */
+    --signal-amber: 43 96% 56%; /* #fbbf24 */
+    /* 画布底色（编辑器/缩略图/首页演示共用） */
+    --canvas-bg: 222 47% 4%;
+    /* 方块基色（画布矢量绘制用，CSS 变量供 JS 读取） */
+    --blk-base: 223 33% 21%;
+    --blk-edge: 224 27% 34%;
+    --blk-fill: 226 29% 26%;
+    --blk-arrow: 222 16% 62%;
+    --blk-accent: 224 21% 44%;
+    --sidebar-background: 220 40% 9%;
+    --sidebar-foreground: 210 20% 96%;
+    --sidebar-primary: 349 100% 55%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 219 32% 17%;
+    --sidebar-accent-foreground: 210 20% 96%;
+    --sidebar-border: 219 32% 17%;
+    --sidebar-ring: 349 100% 55%;
+  }
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    /* 亮色：米白纸面 + 红石红点睛，保持同一色温 */
+    --background: 40 23% 94%;
+    --foreground: 222 30% 12%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 30% 12%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 30% 12%;
+    --primary: 349 90% 48%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 220 20% 92%;
+    --secondary-foreground: 222 25% 18%;
+    --muted: 220 18% 90%;
+    --muted-foreground: 220 10% 42%;
+    --accent: 220 16% 88%;
+    --accent-foreground: 222 30% 12%;
+    --destructive: 0 72% 48%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 220 16% 84%;
+    --input: 220 16% 80%;
+    --ring: 349 90% 48%;
+    --signal: 192 85% 38%;
+    --signal-amber: 38 92% 45%;
+    --canvas-bg: 44 30% 97%;
+    --blk-base: 220 16% 88%;
+    --blk-edge: 220 12% 70%;
+    --blk-fill: 220 14% 82%;
+    --blk-arrow: 220 10% 46%;
+    --blk-accent: 220 12% 62%;
+    --sidebar-background: 0 0% 100%;
+    --sidebar-foreground: 222 30% 12%;
+    --sidebar-primary: 349 90% 48%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 220 16% 88%;
+    --sidebar-accent-foreground: 222 30% 12%;
+    --sidebar-border: 220 16% 84%;
+    --sidebar-ring: 349 90% 48%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-family: "JetBrains Mono", ui-monospace, "PingFang SC", "Hiragino Sans GB",
+      "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif;
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
+    /* 默认禁用系统文字选择（画布拖动等操作不会误选 UI 文字） */
+    -webkit-user-select: none;
+    user-select: none;
+    /* iOS：长按不弹出系统菜单（与画布长按手势共存） */
+    -webkit-touch-callout: none;
+  }
+  /* 仅真正的文本编辑场景恢复可选：输入框 / 文本域 / 可编辑区 */
+  input,
+  textarea,
+  [contenteditable="true"] {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  /* 像素展示字体：仅拉丁，中文回退系统黑体 */
+  .font-pixel {
+    font-family: "Press Start 2P", "JetBrains Mono", "PingFang SC",
+      "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif;
+  }
+  /* 大写宽字距小标签 */
+  .label-caps {
+    @apply text-[11px] uppercase tracking-[0.18em] text-muted-foreground;
+  }
+}
+
+/* 自定义滚动条（参考：细轨道 + 红 hover） */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: hsl(var(--background));
+}
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--accent));
+  border-radius: 6px;
+  border: 2px solid hsl(var(--background));
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #ff1841;
+}
+
+/* 隐藏滚动条但保留滚动（侧边栏等） */
+.no-scrollbar {
+  scrollbar-width: none; /* Firefox */
+  -ms-overflow-style: none; /* IE/Edge */
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none; /* Chrome/Safari */
+}
+
+/* 模拟运行呼吸灯 */
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 6px 1px currentColor;
+  }
+  50% {
+    opacity: 0.45;
+    box-shadow: 0 0 2px 0 currentColor;
+  }
+}
+.pulse-dot {
+  animation: pulse-dot 1.5s ease-in-out infinite;
+}
+
+/* 网格画布触控 */
+canvas.editor-canvas {
+  touch-action: none;
+  image-rendering: pixelated;
+}
+
+/* 支撑校验错误提示：白底、红色叉号与文字 */
+[data-sonner-toast].toast-support-error {
+  background: #ffffff !important;
+  border-color: hsl(var(--destructive) / 0.3) !important;
+  color: hsl(var(--destructive));
+}
+[data-sonner-toast].toast-support-error [data-icon],
+[data-sonner-toast].toast-support-error [data-title],
+[data-sonner-toast].toast-support-error [data-description],
+[data-sonner-toast].toast-support-error div {
+  color: hsl(var(--destructive)) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-dot {
+    animation: none;
+  }
+}
