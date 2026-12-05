@@ -3,6 +3,7 @@ import { Suspense, lazy, useEffect, useState } from "react";
 import Home from "./pages/Home";
 import { Toaster } from "@/components/ui/sonner";
 
+// 路由级代码分割：首页保持直出，编辑器等重页面按需加载
 const Editor = lazy(() => import("./pages/Editor"));
 const Mine = lazy(() => import("./pages/Mine"));
 const Login = lazy(() => import("./pages/Login"));
@@ -17,6 +18,7 @@ function RouteFallback() {
 }
 
 export default function App() {
+  // 跟随系统亮/暗主题：监听变化并触发重渲染（画布与图标缓存随之更新）
   const [theme, setTheme] = useState<"light" | "dark">(() =>
     typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark",
   );
