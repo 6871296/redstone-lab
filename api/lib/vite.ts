@@ -9,6 +9,7 @@ type App = Hono<{ Bindings: HttpBindings }>;
 export function serveStaticFiles(app: App) {
   const distPath = path.resolve(import.meta.dirname, "../dist/public");
 
+  // 带内容哈希的构建产物可长缓存；字体同理（自托管，路径含内容不变时由部署周期兜底）
   app.use(
     "*",
     serveStatic({

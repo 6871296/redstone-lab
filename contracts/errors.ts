@@ -1,16 +1,15 @@
-export class AppError extends Error {
-  constructor(
-    public code: string,
-    message: string,
-    public statusCode: number = 500,
-  ) {
-    super(message);
-    this.name = "AppError";
-  }
+type AppError = { tag: "app_error"; status: number; message: string };
+
+function appError(status: number, message: string): AppError {
+  return { tag: "app_error", status, message };
 }
 
 export const Errors = {
-  forbidden: (message: string) => new AppError("FORBIDDEN", message, 403),
-  notFound: (message: string) => new AppError("NOT_FOUND", message, 404),
-  unauthorized: (message: string) => new AppError("UNAUTHORIZED", message, 401),
-};
+  badRequest: (msg: string) => appError(400, msg),
+  unauthorized: (msg: string) => appError(401, msg),
+  forbidden: (msg: string) => appError(403, msg),
+  notFound: (msg: string) => appError(404, msg),
+  internal: (msg: string) => appError(500, msg),
+} as const;
+
+export type { AppError };

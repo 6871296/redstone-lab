@@ -33,7 +33,7 @@ async function findCircuit(id: number) {
 }
 
 export const circuitsRouter = createRouter({
-  /** 公开电路列表，最新优先 */
+  /** 电路广场：公开的电路，最新优先 */
   listPublic: publicQuery
     .input(
       z.object({

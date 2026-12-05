@@ -57,6 +57,7 @@ export async function authenticateRequest(headers: Headers) {
   const cookies = cookie.parse(headers.get("cookie") || "");
   const token = cookies[Session.cookieName];
   if (!token) {
+    // 匿名浏览是正常状态，不算异常，不刷告警日志
     throw Errors.forbidden("Invalid authentication token.");
   }
   const claim = await verifySessionToken(token);
