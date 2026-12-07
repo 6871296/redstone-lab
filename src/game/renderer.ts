@@ -58,8 +58,9 @@ function dustConnects(w: World, x: number, y: number, z: number, dx: number, dz:
   const n = w.get(x + dx, y, z + dz);
   if (n) {
     if (n.t === "dust") return true;
-    // 连接到可接收信号的元件（标靶会主动吸引红石粉转向连接）
-    if (["repeater", "comparator", "lever", "button", "observer", "lamp", "copper_bulb", "piston", "sticky_piston", "note_block", "block", "glass", "target", "container", "torch"].includes(n.t)) return true;
+    // 连接到可接收信号的元件；普通建筑方块（实体方块/玻璃）不引导连线，
+    // 唯标靶例外：它会主动吸引相邻红石粉转向连接
+    if (["repeater", "comparator", "lever", "button", "observer", "lamp", "copper_bulb", "piston", "sticky_piston", "note_block", "target", "container", "torch"].includes(n.t)) return true;
   }
   const aboveSelf = w.get(x, y + 1, z);
   if (!(aboveSelf && SOLID.has(aboveSelf.t))) {
@@ -259,7 +260,8 @@ export function drawCell(ctx: CanvasRenderingContext2D, w: World, c: SimCell, x:
         // 底部接地阴影
         ctx.fillStyle = "rgba(60,40,30,0.5)";
         ctx.beginPath();
-        ctx.ellipse(0, s * 0.18, s * 0.14, s * 0.05, 0, 0, Math.PI * 2);
+        ctx.el
+lipse(0, s * 0.18, s * 0.14, s * 0.05, 0, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
@@ -512,7 +514,8 @@ export function drawCell(ctx: CanvasRenderingContext2D, w: World, c: SimCell, x:
       slab(ctx, s, "#4a3626", c.wasPowered ? RED : "#6b5238");
       ctx.fillStyle = c.wasPowered ? "#ffd76b" : "#c9b291";
       ctx.font = `${Math.max(10, s * 0.5)}px "JetBrains Mono", monospace`;
-      ctx.textAlign = "center";
+      ctx.textAlign = "cente
+r";
       ctx.textBaseline = "middle";
       ctx.fillText("♪", cx, cx + 1);
       // 左上角音名（类似红石粉强度数字）
