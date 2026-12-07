@@ -260,8 +260,7 @@ export function drawCell(ctx: CanvasRenderingContext2D, w: World, c: SimCell, x:
         // 底部接地阴影
         ctx.fillStyle = "rgba(60,40,30,0.5)";
         ctx.beginPath();
-        ctx.el
-lipse(0, s * 0.18, s * 0.14, s * 0.05, 0, 0, Math.PI * 2);
+        ctx.ellipse(0, s * 0.18, s * 0.14, s * 0.05, 0, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
@@ -514,8 +513,7 @@ lipse(0, s * 0.18, s * 0.14, s * 0.05, 0, 0, Math.PI * 2);
       slab(ctx, s, "#4a3626", c.wasPowered ? RED : "#6b5238");
       ctx.fillStyle = c.wasPowered ? "#ffd76b" : "#c9b291";
       ctx.font = `${Math.max(10, s * 0.5)}px "JetBrains Mono", monospace`;
-      ctx.textAlign = "cente
-r";
+      ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText("♪", cx, cx + 1);
       // 左上角音名（类似红石粉强度数字）
