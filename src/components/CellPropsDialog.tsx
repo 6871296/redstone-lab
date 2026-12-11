@@ -25,6 +25,7 @@ export interface CellProps {
   w: boolean;
   n: number;
   pitch: number;
+  dot: boolean;
   // —— 运行时状态（只读展示） ——
   power: number;
   strong: number;
@@ -41,6 +42,7 @@ export interface PropsPatch {
   w?: boolean;
   n?: number;
   pitch?: number;
+  dot?: boolean;
 }
 
 const DIR_ARROWS: Record<Facing, { icon: LucideIcon; label: string }> = {
@@ -71,11 +73,11 @@ export function CellPropsDialog({
   const upd = (patch: Partial<CellProps>) => setDraft({ ...d, ...patch });
   const dirty =
     d.f !== cell.f || d.on !== cell.on || d.d !== cell.d || d.m !== cell.m ||
-    d.w !== cell.w || d.n !== cell.n || d.pitch !== cell.pitch;
+    d.w !== cell.w || d.n !== cell.n || d.pitch !== cell.pitch || d.dot !== cell.dot;
 
   // 实时外观图标：配置项用草稿值（改朝向/开关立即反映），运行时项用世界实际状态
   const iconUrl = cellIconUrl(cell.t as BlockType, {
-    f: d.f, on: d.on, d: d.d, m: d.m, w: d.w, n: d.n, pitch: d.pitch,
+    f: d.f, on: d.on, d: d.d, m: d.m, w: d.w, n: d.n, pitch: d.pitch, dot: d.dot,
     power: cell.power, strong: cell.strong, lit: cell.lit, output: cell.output, extended: cell.extended,
   });
 
@@ -95,6 +97,30 @@ export function CellPropsDialog({
         </DialogHeader>
 
         <div className="space-y-4 py-1">
+          {/* 红石粉：连接形态 */}
+          {cell.t === "dust" && (
+            <div className="space-y-1.5">
+              <Label className="text-xs text-muted-foreground">连接形态</Label>
+              <RadioGroup
+                value={d.dot ? "dot" : "cross"}
+                onValueChange={(v) => upd({ dot: v === "dot" })}
+                className="space-y-1.5"
+              >
+                <div className="flex items-start gap-1.5">
+                  <RadioGroupItem value="cross" id="p-dust-cross" className="mt-0.5" />
+                  <Label htmlFor="p-dust-cross" className="text-xs font-normal leading-snug">
+                    十字形<span className="text-muted-foreground">：无连接时也向四个方向延伸</span>
+                  </Label>
+                </div>
+                <div className="flex items-start gap-1.5">
+                  <RadioGroupItem value="dot" id="p-dust-dot" className="mt-0.5" />
+                  <Label htmlFor="p-dust-dot" className="text-xs font-normal leading-snug">
+                    点状<span className="text-muted-foreground">：无连接方向不画线，仅显示圆点</span>
+                  </Label>
+                </div>
+              </RadioGroup>
+            </div>
+          )}
           {/* 朝向 */}
           {def?.directional && (
             <div className="space-y-1.5">
@@ -240,7 +266,7 @@ export function CellPropsDialog({
             size="sm"
             disabled={readOnly || !dirty}
             onClick={() => {
-              onApply({ f: d.f, on: d.on, d: d.d, m: d.m, w: d.w, n: d.n, pitch: d.pitch });
+              onApply({ f: d.f, on: d.on, d: d.d, m: d.m, w: d.w, n: d.n, pitch: d.pitch, dot: d.dot });
               onClose();
             }}
           >
