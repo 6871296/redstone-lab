@@ -132,8 +132,9 @@ export function drawCell(ctx: CanvasRenderingContext2D, w: World, c: SimCell, x:
       ctx.strokeStyle = col;
       ctx.fillStyle = col;
       ctx.lineWidth = Math.max(2, s * 0.1);
-      // 连接形态：默认十字形向 4 方向延伸（无连接画半格短线）；
-      // dot=true 时呈点状——无连接方向不画线，仅保留中心圆点
+      // 连接形态（MC 1.21 规则）：有真实连接的方向画整条线；
+      // 无连接时 cross（默认）= 十字形向四方延伸（像四周都有元件一样），dot = 点状（仅中心圆点，不画线）。
+      // 用鼠标（交互）工具右键红石粉在属性弹窗里切换。
       for (let i = 0; i < 4; i++) {
         const [dx, dz] = DIRS[i];
         ctx.beginPath();
