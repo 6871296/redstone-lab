@@ -35,6 +35,8 @@ export interface SimCell {
   wall: boolean;
   /** 音符盒音高 0-24 */
   pitch: number;
+  /** 红石粉连接形态：true=无连接时呈点状，false=十字形向四方向延伸（渲染用，不影响信号） */
+  dot: boolean;
   // —— 运行时状态 ——
   /** 红石粉强度 / 实体方块弱充能强度 0-15 */
   power: number;
@@ -111,6 +113,7 @@ export function makeCell(p: PlacedCell): SimCell {
     observed: p.t === "observer" ? "INIT" : "",
     wasPowered: false,
     n: p.n ?? 0,
+    dot: p.dot ?? false,
   };
 }
 
@@ -171,7 +174,7 @@ export class World {
   clearRuntime(): void {
     this.tick = 0;
     for (const c of this.cells.values()) {
-      const fresh = makeCell({ t: c.t, f: c.f, on: c.on, d: c.d, m: c.m, w: c.wall, n: c.n });
+      const fresh = makeCell({ t: c.t, f: c.f, on: c.on, d: c.d, m: c.m, w: c.wall, n: c.n, dot: c.dot });
       fresh.pitch = c.pitch;
       Object.assign(c, fresh);
     }
@@ -211,6 +214,7 @@ export class World {
       if (c.t === "torch" && c.wall) p.w = true;
       if (c.t === "note_block" && c.pitch > 0) p.pitch = c.pitch;
       if (c.t === "container" && c.n > 0) p.n = c.n;
+      if (c.t === "dust" && c.dot) p.dot = true;
       cells[k] = p;
     }
     return { version: 1, cells };
