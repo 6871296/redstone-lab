@@ -23,6 +23,7 @@ export interface IconOverrides {
   pulseUntil?: number;
   wasPowered?: boolean;
   tick?: number;
+  dot?: boolean;
 }
 
 /** 当前主题标识（亮/暗），主题切换后图标缓存自动失效 */
@@ -42,6 +43,7 @@ export function cellIconUrl(type: BlockType, ov: IconOverrides, size = 48): stri
   if (ov.w !== undefined) c.wall = ov.w;
   if (ov.n !== undefined) c.n = ov.n;
   if (ov.pitch !== undefined) c.pitch = ov.pitch;
+  if (ov.dot !== undefined) c.dot = ov.dot;
   if (ov.power !== undefined) c.power = ov.power;
   if (ov.strong !== undefined) c.strong = ov.strong;
   if (ov.lit !== undefined) c.lit = ov.lit;

@@ -42,6 +42,8 @@ export interface PlacedCell {
   n?: number;
   /** 音符盒音调 0-24 */
   pitch?: number;
+  /** 红石粉连接形态：true=无连接时呈点状（仅圆点），false/缺省=十字形向四方向延伸 */
+  dot?: boolean;
 }
 
 /** 序列化后的整个电路 */
@@ -62,6 +64,7 @@ export const placedCellSchema = z.object({
   w: z.boolean().optional(),
   n: z.number().int().min(0).max(15).optional(),
   pitch: z.number().int().min(0).max(24).optional(),
+  dot: z.boolean().optional(),
 });
 
 export const circuitDataSchema = z.object({
