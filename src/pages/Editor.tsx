@@ -1053,7 +1053,7 @@ export default function Editor() {
     lastCellRef.current = cell;
     if (e.button === 2) {
       if (tool === "interact") {
-        // 鼠标工具右键：打开元件属性弹窗
+        // 鼠标工具右键：打开元件属性弹窗（红石粉在此切换无连接时的点状/十字形态）
         const c = worldRef.current.cells.get(keyOf(cell.x, layer, cell.z));
         if (c) setPropsTarget({ x: cell.x, z: cell.z });
       } else {
