@@ -53,6 +53,7 @@ function cellRaw(c: SimCell): string {
   if (c.t === "torch" && c.wall) p.w = true;
   if (c.t === "note_block" && c.pitch > 0) p.pitch = c.pitch;
   if (c.t === "container" && c.n > 0) p.n = c.n;
+  if (c.t === "dust" && c.dot) p.dot = true;
   return JSON.stringify(p);
 }
 
@@ -301,7 +302,7 @@ export default function Editor() {
       ctx.strokeRect(sx + 0.5, sz + 0.5, s - 1, s - 1);
       ctx.setLineDash([]);
       // 目标格幽灵
-      const g = { power: 0, strong: 0, lit: false, on: false, output: 0, d: 1, m: "compare", wall: false, pulseUntil: 0, pressedUntil: 0, pitch: 0, observed: "", pending: null, ...JSON.parse(cd.raw) } as SimCell;
+      const g = { power: 0, strong: 0, lit: false, on: false, output: 0, d: 1, m: "compare", wall: false, pulseUntil: 0, pressedUntil: 0, pitch: 0, dot: false, observed: "", pending: null, ...JSON.parse(cd.raw) } as SimCell;
       ctx.save();
       ctx.globalAlpha = 0.6;
       ctx.translate(cam.x + dg.x * s, cam.y + dg.z * s);
@@ -324,7 +325,7 @@ export default function Editor() {
         maxDx = Math.max(maxDx, it.dx);
         maxDz = Math.max(maxDz, it.dz);
         // 补齐运行时字段，避免渲染未定义状态（如红石粉功率数字）
-        const g = { power: 0, strong: 0, lit: false, on: false, output: 0, d: 1, m: "compare", wall: false, pulseUntil: 0, pressedUntil: 0, pitch: 0, observed: "", pending: null, ...JSON.parse(it.raw) } as SimCell;
+        const g = { power: 0, strong: 0, lit: false, on: false, output: 0, d: 1, m: "compare", wall: false, pulseUntil: 0, pressedUntil: 0, pitch: 0, dot: false, observed: "", pending: null, ...JSON.parse(it.raw) } as SimCell;
         ctx.save();
         ctx.translate(cam.x + (gAnchor.x + it.dx) * s, cam.y + (gAnchor.z + it.dz) * s);
         drawCell(ctx, worldRef.current, g, gAnchor.x + it.dx, layer, gAnchor.z + it.dz, s, worldRef.current.tick);
@@ -624,7 +625,7 @@ export default function Editor() {
     const c = worldRef.current.cells.get(keyOf(propsTarget.x, layer, propsTarget.z));
     if (!c) return null;
     return {
-      t: c.t, f: c.f, on: c.on, d: c.d, m: c.m, w: c.wall, n: c.n, pitch: c.pitch,
+      t: c.t, f: c.f, on: c.on, d: c.d, m: c.m, w: c.wall, n: c.n, pitch: c.pitch, dot: c.dot,
       power: c.power, strong: c.strong, lit: c.lit, output: c.output, extended: c.extended,
     };
   })();
@@ -644,6 +645,7 @@ export default function Editor() {
       if (patch.w !== undefined) c.wall = patch.w;
       if (patch.n !== undefined) c.n = patch.n;
       if (patch.pitch !== undefined) c.pitch = patch.pitch;
+      if (patch.dot !== undefined) c.dot = patch.dot;
       const next = cellRaw(c);
       if (prev !== next) {
         pushHistory({ kind: "place", key: k, prev, next });
