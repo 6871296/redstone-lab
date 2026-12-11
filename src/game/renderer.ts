@@ -132,14 +132,16 @@ export function drawCell(ctx: CanvasRenderingContext2D, w: World, c: SimCell, x:
       ctx.strokeStyle = col;
       ctx.fillStyle = col;
       ctx.lineWidth = Math.max(2, s * 0.1);
+      // 连接形态：默认十字形向 4 方向延伸（无连接画半格短线）；
+      // dot=true 时呈点状——无连接方向不画线，仅保留中心圆点
       for (let i = 0; i < 4; i++) {
         const [dx, dz] = DIRS[i];
-        if (dustConnects(w, x, y, z, dx, dz)) {
-          ctx.beginPath();
-          ctx.moveTo(cx, cx);
-          ctx.lineTo(cx + dx * cx, cx + dz * cx);
-          ctx.stroke();
-        }
+        ctx.beginPath();
+        ctx.moveTo(cx, cx);
+        if (dustConnects(w, x, y, z, dx, dz)) ctx.lineTo(cx + dx * cx, cx + dz * cx);
+        else if (!c.dot) ctx.lineTo(cx + dx * s * 0.28, cx + dz * s * 0.28);
+        else continue;
+        ctx.stroke();
       }
       // 中心圆点大小统一，与是否有连接无关
       const r = s * 0.12;
