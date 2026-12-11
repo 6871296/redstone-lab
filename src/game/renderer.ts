@@ -132,16 +132,18 @@ export function drawCell(ctx: CanvasRenderingContext2D, w: World, c: SimCell, x:
       ctx.strokeStyle = col;
       ctx.fillStyle = col;
       ctx.lineWidth = Math.max(2, s * 0.1);
-      // 连接形态（MC 1.21 规则）：有真实连接的方向画整条线；
-      // 无连接时 cross（默认）= 十字形向四方延伸（像四周都有元件一样），dot = 点状（仅中心圆点，不画线）。
+      // 连接形态（MC 1.21 规则）：任一方向存在真实连接时，只画真实连接方向的整条线；
+      // 仅当四周都没有吸引红石粉的方块时——cross（默认）= 向四方延伸整条线
+      // （与真实四方连接线等长等效），dot = 点状（仅中心圆点，不画线）。
       // 用鼠标（交互）工具右键红石粉在属性弹窗里切换。
+      const anyConn = DIRS.some(([dx, dz]) => dustConnects(w, x, y, z, dx, dz));
       for (let i = 0; i < 4; i++) {
         const [dx, dz] = DIRS[i];
+        if (!anyConn && c.dot) break;
+        if (anyConn && !dustConnects(w, x, y, z, dx, dz)) continue;
         ctx.beginPath();
         ctx.moveTo(cx, cx);
-        if (dustConnects(w, x, y, z, dx, dz)) ctx.lineTo(cx + dx * cx, cx + dz * cx);
-        else if (!c.dot) ctx.lineTo(cx + dx * s * 0.28, cx + dz * s * 0.28);
-        else continue;
+        ctx.lineTo(cx + dx * cx, cx + dz * cx);
         ctx.stroke();
       }
       // 中心圆点大小统一，与是否有连接无关

@@ -109,13 +109,13 @@ export function CellPropsDialog({
                 <div className="flex items-start gap-1.5">
                   <RadioGroupItem value="cross" id="p-dust-cross" className="mt-0.5" />
                   <Label htmlFor="p-dust-cross" className="text-xs font-normal leading-snug">
-                    十字形<span className="text-muted-foreground">：无连接时也向四个方向延伸</span>
+                    十字形<span className="text-muted-foreground">：仅当四周都无连接时向四方整条延伸；有连接时只画真实连接线</span>
                   </Label>
                 </div>
                 <div className="flex items-start gap-1.5">
                   <RadioGroupItem value="dot" id="p-dust-dot" className="mt-0.5" />
                   <Label htmlFor="p-dust-dot" className="text-xs font-normal leading-snug">
-                    点状<span className="text-muted-foreground">：无连接方向不画线，仅显示圆点</span>
+                    点状<span className="text-muted-foreground">：四周无连接时仅显示圆点</span>
                   </Label>
                 </div>
               </RadioGroup>
