@@ -21,7 +21,7 @@ export default defineConfig({
     inspectAttr(), react(),
     VitePWA({
       registerType: "autoUpdate",
-      includeAssets: ["favicon.png", "icons/*.png"],
+      includeAssets: ["favicon.png", "logo.svg", "icons/*.png"],
       manifest: {
         name: "红石电路设计器 Redstone Lab",
         short_name: "红石实验室",
