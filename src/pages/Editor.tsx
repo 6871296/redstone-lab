@@ -4,7 +4,7 @@ import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
 import { World, keyOf, parseKey, MAX_LAYER, type SimCell, type SimEvent } from "@/game/engine";
 import { findExample } from "@/game/examples";
-import { CELL, drawCell, drawWorld, type Camera } from "@/game/renderer";
+import { CELL, drawCell, drawWorld, drawWorld3D, pick3DLayer, worldBounds, type Camera } from "@/game/renderer";
 import { BLOCK_DEFS, CATEGORIES, FACING_NAMES, TOOLS, type ToolId } from "@/game/palette";
 import { blockIconUrl } from "@/game/icons";
 import { playNote } from "@/game/audio";
@@ -22,7 +22,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
-  ArrowLeft, BoxSelect, Bug, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Globe, Layers, Loader2,
+  ArrowLeft, BoxSelect, Bug, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Globe, Layers, Layers3, Loader2,
   Mouse, Package, Pause, Play, Redo2, Save, SkipForward, Square, Undo2, Move, Download, XIcon,
 } from "lucide-react";
 import { CellPropsDialog, type CellProps, type PropsPatch } from "@/components/CellPropsDialog";
@@ -68,6 +68,7 @@ export default function Editor() {
   const worldRef = useRef<World>(new World());
   const flashesRef = useRef<Map<string, number>>(new Map());
   const cameraRef = useRef<Camera>({ x: 200, y: 120, zoom: 1 });
+  const cam3dRef = useRef<Camera>({ x: 0, y: 0, zoom: 1 }); // 3D 分层预览的独立相机
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
 
@@ -96,6 +97,11 @@ export default function Editor() {
   void cellCount;
   const [hoverInfo, setHoverInfo] = useState<string>("");
   const [dirty, setDirty] = useState(false);
+
+  // ---------- 3D 分层预览（类似 PPT「重新排序对象」的层叠视图，只看不改） ----------
+  const [preview3D, setPreview3D] = useState(false);
+  const [gap3d, setGap3d] = useState(0.55); // 层间距（格单位）
+  const downPos3dRef = useRef<{ x: number; y: number } | null>(null); // 按下点，用于区分拖动与点击
 
   // ---------- 调试模式：停止模拟、收起侧栏、顶部控件、可选 tick 记录与回放 ----------
   const [debugMode, setDebugMode] = useState(false);
@@ -157,6 +163,26 @@ export default function Editor() {
       y: wrap.clientHeight / 2 - ((minZ + maxZ + 1) / 2) * s,
     };
   }, []);
+
+  /** 3D 分层预览：按电路包围盒（含层叠偏移）居中取景 */
+  const fit3DCamera = useCallback(() => {
+    const b = worldBounds(worldRef.current);
+    const wrap = wrapRef.current;
+    if (!b || !wrap) return;
+    const pad = 1;
+    const cols = b.maxX - b.minX + 1 + pad * 2;
+    const rows = b.maxZ - b.minZ + 1 + pad * 2;
+    const layers = b.maxY - b.minY;
+    const zoom = Math.max(0.3, Math.min(2,
+      (wrap.clientWidth * 0.85) / ((cols + layers * 0.42) * CELL),
+      (wrap.clientHeight * 0.8) / ((rows + layers * gap3d) * CELL)));
+    const s = CELL * zoom;
+    cam3dRef.current = {
+      zoom,
+      x: wrap.clientWidth / 2 - ((b.minX - pad + b.maxX + 1 + pad) / 2) * s - ((b.minY + b.maxY) / 2) * 0.42 * s,
+      y: wrap.clientHeight / 2 - ((b.minZ - pad + b.maxZ + 1 + pad) / 2) * s + ((b.minY + b.maxY) / 2) * gap3d * s,
+    };
+  }, [gap3d]);
 
   /** 将一份序列化电路数据载入画布，并自动取景、切到元件最多的图层 */
   const loadIntoCanvas = useCallback(
@@ -236,6 +262,11 @@ export default function Editor() {
     }
     const ctx = canvas.getContext("2d")!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // 3D 分层预览：整幅交给层叠视图，不画框选/幽灵等 2D 叠加层
+    if (preview3D) {
+      drawWorld3D(ctx, worldRef.current, { camera: cam3dRef.current, width: w, height: h, gap: gap3d });
+      return;
+    }
     drawWorld(ctx, worldRef.current, {
       layer,
       camera: cameraRef.current,
@@ -342,7 +373,7 @@ export default function Editor() {
       ctx.strokeRect(px + 0.5, pz + 0.5, sw - 1, sh - 1);
       ctx.setLineDash([]);
     }
-  }, [layer]);
+  }, [layer, preview3D, gap3d]);
 
   useEffect(() => {
     let raf = 0;
@@ -789,6 +820,22 @@ export default function Editor() {
     setGhostInfo(null);
   }, []);
 
+  /** 进入/退出 3D 分层预览（V 键或顶栏按钮）；进入时清掉选区与粘贴预览并自动取景 */
+  const toggle3D = useCallback(() => {
+    if (!preview3D) {
+      if (worldRef.current.cells.size === 0) {
+        toast.info("画布是空的，先放置一些元件再预览");
+        return;
+      }
+      cancelGhost();
+      clearSelection();
+      fit3DCamera();
+      setPreview3D(true);
+    } else {
+      setPreview3D(false);
+    }
+  }, [preview3D, fit3DCamera, cancelGhost, clearSelection]);
+
   /** 从应用内剪贴板或系统剪贴板读取并进入放置预览 */
   const startPaste = useCallback(async () => {
     if (readOnly || debugMode) return;
@@ -1002,7 +1049,7 @@ export default function Editor() {
       const pts = [...pointersRef.current.values()];
       const cx = (pts[0].x + pts[1].x) / 2;
       const cy = (pts[0].y + pts[1].y) / 2;
-      const cam = cameraRef.current;
+      const cam = preview3D ? cam3dRef.current : cameraRef.current;
       const s0 = CELL * cam.zoom;
       pinchRef.current = {
         dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
@@ -1014,6 +1061,13 @@ export default function Editor() {
       };
       paintModeRef.current = null;
       panStartRef.current = null;
+      return;
+    }
+
+    if (preview3D) {
+      // 3D 预览：任意按下都进入平移，同时记录按下点用于区分点击拾取
+      downPos3dRef.current = { x: px, y: py };
+      panStartRef.current = { camX: cam3dRef.current.x, camY: cam3dRef.current.y, px, py };
       return;
     }
 
@@ -1089,11 +1143,20 @@ export default function Editor() {
     if (pinchRef.current && pointersRef.current.size >= 2) {
       const pts = [...pointersRef.current.values()];
       const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      const cam = cameraRef.current;
+      const cam = preview3D ? cam3dRef.current : cameraRef.current;
       const newZoom = Math.min(3, Math.max(0.35, pinchRef.current.zoom * (dist / pinchRef.current.dist)));
       cam.zoom = newZoom;
       cam.x = pinchRef.current.cx - pinchRef.current.wx * CELL * newZoom;
       cam.y = pinchRef.current.cy - pinchRef.current.wz * CELL * newZoom;
+      return;
+    }
+
+    // 3D 预览：拖动平移，不更新悬停/框选/绘制等 2D 交互
+    if (preview3D) {
+      if (panStartRef.current) {
+        cam3dRef.current.x = panStartRef.current.camX + (px - panStartRef.current.px);
+        cam3dRef.current.y = panStartRef.current.camY + (py - panStartRef.current.py);
+      }
       return;
     }
 
@@ -1151,6 +1214,24 @@ export default function Editor() {
     pointersRef.current.delete(e.pointerId);
     if (pointersRef.current.size < 2) pinchRef.current = null;
     if (pointersRef.current.size === 0) {
+      if (preview3D) {
+        // 3D 预览：原地松开（<6px）视为点击，拾取最上层卡片并跳到该层继续编辑
+        if (panStartRef.current && downPos3dRef.current) {
+          const { px, py } = localPos(e);
+          const moved = Math.hypot(px - downPos3dRef.current.x, py - downPos3dRef.current.y);
+          if (moved < 6) {
+            const hit = pick3DLayer(worldRef.current, cam3dRef.current, px, py, gap3d);
+            if (hit != null) {
+              setLayer(hit);
+              setPreview3D(false);
+              toast.success(`已切换到图层 Y = ${hit}`);
+            }
+          }
+        }
+        panStartRef.current = null;
+        downPos3dRef.current = null;
+        return;
+      }
       // 长按已触发属性弹窗：本次按压不再产生切换/移动
       const lpFired = longPressRef.current?.fired ?? false;
       if (longPressRef.current) {
@@ -1212,7 +1293,7 @@ export default function Editor() {
 
   const onWheel = (e: React.WheelEvent) => {
     const { px, py } = localPos(e as unknown as React.PointerEvent);
-    const cam = cameraRef.current;
+    const cam = preview3D ? cam3dRef.current : cameraRef.current;
     const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
     const newZoom = Math.min(3, Math.max(0.35, cam.zoom * factor));
     const s0 = CELL * cam.zoom;
@@ -1252,41 +1333,47 @@ export default function Editor() {
       } else if (e.key === "[") setLayer((l) => Math.max(0, l - 1));
       else if (e.key === "]") setLayer((l) => Math.min(MAX_LAYER, l + 1));
       else if (mod && !e.shiftKey && e.key.toLowerCase() === "z") {
-        if (debugMode) return; // 调试模式布局锁定：禁止撤销/重做等编辑操作
+        if (debugMode || preview3D) return; // 调试/3D 预览下禁止撤销等编辑操作
         e.preventDefault();
         doUndo();
       } else if (mod && (e.key.toLowerCase() === "y" || (e.shiftKey && e.key.toLowerCase() === "z"))) {
-        if (debugMode) return;
+        if (debugMode || preview3D) return;
         e.preventDefault();
         doRedo();
       } else if (mod && e.key.toLowerCase() === "c") {
-        if (tool === "select" && selRef.current) {
+        if (tool === "select" && selRef.current && !preview3D) {
           e.preventDefault();
           copySelection(false);
         }
       } else if (mod && e.key.toLowerCase() === "x") {
-        if (tool === "select" && selRef.current && !readOnly && !debugMode) {
+        if (tool === "select" && selRef.current && !readOnly && !debugMode && !preview3D) {
           e.preventDefault();
           copySelection(true);
         }
       } else if (mod && e.key.toLowerCase() === "v") {
-        if (debugMode) return;
+        if (debugMode || preview3D) return;
         e.preventDefault();
         if (ghostOn) commitGhost();
         else startPaste();
+      } else if (!mod && (e.key === "v" || e.key === "V")) {
+        // V：进入/退出 3D 分层预览
+        toggle3D();
       } else if (e.key === "Delete" || e.key === "Backspace") {
-        if (tool === "select" && selRef.current && !readOnly && !debugMode) {
+        if (tool === "select" && selRef.current && !readOnly && !debugMode && !preview3D) {
           e.preventDefault();
           deleteSelection();
         }
       } else if (e.key === "Escape") {
-        cancelGhost();
-        clearSelection();
+        if (preview3D) setPreview3D(false);
+        else {
+          cancelGhost();
+          clearSelection();
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [doUndo, doRedo, tool, brush, readOnly, debugMode, ghostOn, copySelection, startPaste, commitGhost, deleteSelection, clearSelection, cancelGhost]);
+  }, [doUndo, doRedo, tool, brush, readOnly, debugMode, preview3D, toggle3D, ghostOn, copySelection, startPaste, commitGhost, deleteSelection, clearSelection, cancelGhost]);
 
   // ---------- 保存 ----------
   const serialize = () => JSON.stringify(worldRef.current.toJSON());
@@ -1648,6 +1735,9 @@ export default function Editor() {
         <Button size="sm" variant="secondary" onClick={doExport} title="导出为本地 JSON 文件">
           <Download className="h-4 w-4 sm:mr-1" /> <span className="hidden sm:inline">导出</span>
         </Button>
+        <Button size="sm" variant={preview3D ? "default" : "secondary"} onClick={toggle3D} title="3D 分层预览（V）：像 PPT 重新排序对象一样逐层查看电路">
+          <Layers3 className="h-4 w-4 sm:mr-1" /> <span className="hidden sm:inline">3D 预览</span>
+        </Button>
         {saveButton}
       </header>
 
@@ -1740,15 +1830,33 @@ export default function Editor() {
               只读预览 · 克隆后可编辑；交互工具仍可扳动拉杆
             </div>
           )}
-          {tool === "select" && selCount > 0 && (
+          {tool === "select" && selCount > 0 && !preview3D && (
             <div className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 rounded-sm border border-primary/50 bg-card/90 px-3 py-1.5 text-[11px] text-muted-foreground backdrop-blur sm:bottom-3">
               已选 <span className="text-foreground">{selCount}</span> 个元件 · 拖动移动 · Ctrl+C/X/V 复制剪切粘贴 · Del 清空 · Esc 取消
             </div>
           )}
-          {ghostOn && (
+          {ghostOn && !preview3D && (
             <div className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 rounded-sm border border-signal/50 bg-card/90 px-3 py-1.5 text-[11px] text-muted-foreground backdrop-blur sm:bottom-3">
               {ghostInfo ? <span className="block text-center">{ghostInfo}</span> : null}
               {ghostInfo ? "点击放下 · Esc 取消" : "粘贴预览 · 点击或 Ctrl+V 放下 · Esc 取消"}
+            </div>
+          )}
+          {preview3D && (
+            <div className="absolute bottom-3 left-1/2 z-10 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-3 rounded-sm border border-primary/50 bg-card/90 px-3 py-1.5 text-[11px] text-muted-foreground backdrop-blur">
+              <span className="hidden md:inline">3D 分层预览 · 拖动平移 · 滚轮缩放 · 点击图层卡片进入该层编辑 · V / Esc 退出</span>
+              <span className="md:hidden">点击图层卡片进入该层</span>
+              <span className="flex shrink-0 items-center gap-1.5">
+                层间距
+                <Slider
+                  className="w-20"
+                  min={25}
+                  max={110}
+                  step={5}
+                  value={[Math.round(gap3d * 100)]}
+                  onValueChange={([v]) => setGap3d(v / 100)}
+                />
+              </span>
+              <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2" onClick={() => setPreview3D(false)}>退出</Button>
             </div>
           )}
           {/* 移动端底部快捷栏；调试模式收起（控件在顶部） */}
