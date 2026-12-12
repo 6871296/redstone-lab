@@ -1649,6 +1649,15 @@ export default function Editor() {
           <span className="shrink-0 text-[10px] text-muted-foreground">/ {MAX_LAYER} · Enter 跳转</span>
         </div>
         <p className="mt-1.5 text-[11px] text-muted-foreground">下方各层以残影显示，越远越淡（每远一层透明度减半）；红石粉可跨层连接。</p>
+        <Button
+          size="sm"
+          variant={preview3D ? "default" : "secondary"}
+          className="mt-2 h-10 w-full"
+          onClick={toggle3D}
+          title="3D 分层预览（V）：像 PPT 重新排序对象一样逐层查看电路"
+        >
+          <Layers3 className="mr-1 h-4 w-4" /> {preview3D ? "退出 3D 预览" : "3D 分层预览"}
+        </Button>
       </div>
 
       <div>
@@ -1733,9 +1742,6 @@ export default function Editor() {
         <span className="hidden font-pixel text-[10px] text-primary/80 sm:block">REDSTONE LAB</span>
         <Button size="sm" variant="secondary" onClick={doExport} title="导出为本地 JSON 文件">
           <Download className="h-4 w-4 sm:mr-1" /> <span className="hidden sm:inline">导出</span>
-        </Button>
-        <Button size="sm" variant={preview3D ? "default" : "secondary"} onClick={toggle3D} title="3D 分层预览（V）：像 PPT 重新排序对象一样逐层查看电路">
-          <Layers3 className="h-4 w-4 sm:mr-1" /> <span className="hidden sm:inline">3D 预览</span>
         </Button>
         {saveButton}
       </header>
