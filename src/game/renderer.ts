@@ -297,6 +297,8 @@ export function drawCell(ctx: CanvasRenderingContext2D, w: World, c: SimCell, x:
     }
     case "comparator": {
       const on = c.output > 0;
+      // 底板：与中继器一致的石质底座（输出时红边）
+      slab(ctx, s, th.blkBase, on ? RED : th.blkAccent);
       // 三个红点（前1后2），减法模式点亮前端的
       const dot = (x: number, y: number, lit: boolean) => {
         ctx.fillStyle = lit ? RED : "#5c2e3a";
