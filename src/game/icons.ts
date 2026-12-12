@@ -33,7 +33,7 @@ function themeKey(): string {
 }
 
 /** 渲染指定状态的元件图标（不缓存——用于属性弹窗实时预览） */
-export function cellIconUrl(type: BlockType, ov: IconOverrides, size = 48): string {
+export function cellIconUrl(type: BlockType, ov: IconOverrides, size = 96): string {
   const w = new World();
   w.place(0, 0, 0, { t: type, f: (ov.f ?? 2) as never });
   const c = w.cells.get("0,0,0")!;
@@ -61,7 +61,7 @@ export function cellIconUrl(type: BlockType, ov: IconOverrides, size = 48): stri
 }
 
 /** 渲染某元件的展示态图标（亮起的、激活的样子，辨识度最高） */
-export function blockIconUrl(type: BlockType, size = 44): string {
+export function blockIconUrl(type: BlockType, size = 96): string {
   const key = `${themeKey()}:${type}:${size}`;
   const hit = cache.get(key);
   if (hit) return hit;

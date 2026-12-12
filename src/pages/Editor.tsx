@@ -1542,7 +1542,6 @@ export default function Editor() {
                         src={blockIconUrl(d.type)}
                         alt=""
                         className="h-7 w-7"
-                        style={{ imageRendering: "pixelated" }}
                       />
                     </button>
                   </TooltipTrigger>
