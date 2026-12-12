@@ -661,6 +661,132 @@ export function drawWorld(ctx: CanvasRenderingContext2D, world: World, o: DrawOp
   }
 }
 
+// ---------- 3D 分层预览（类似 PPT「重新排序对象」的层叠卡片视图） ----------
+/** 每层升高的水平偏移（格单位），制造向右上的轴测错位 */
+const SHIFT3D_X = 0.42;
+
+export interface Draw3DOptions {
+  camera: Camera;
+  width: number;
+  height: number;
+  /** 相邻图层的纵向间距（格单位），越大层与层分得越开 */
+  gap?: number;
+}
+
+/** 世界包围盒（跨所有层）；空世界返回 null */
+export function worldBounds(world: World): { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number } | null {
+  if (world.cells.size === 0) return null;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const k of world.cells.keys()) {
+    const [x, y, z] = parseKey(k);
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+  }
+  return { minX, maxX, minY, maxY, minZ, maxZ };
+}
+
+/**
+ * 3D 分层预览：每层画成一张向上堆叠的「卡片」，
+ * 下层被上层半遮挡产生纵深；模拟状态实时反映（充能颜色/数字照常）。
+ */
+export function drawWorld3D(ctx: CanvasRenderingContext2D, world: World, o: Draw3DOptions) {
+  const { camera, width, height } = o;
+  const gap = o.gap ?? 0.55;
+  ctx.clearRect(0, 0, width, height);
+  const b = worldBounds(world);
+  if (!b) return;
+  const th = themeColors();
+  const s = CELL * camera.zoom;
+  const shiftX = SHIFT3D_X * s;
+  const shiftY = gap * s;
+  const pad = 1;
+  const cols = b.maxX - b.minX + 1 + pad * 2;
+  const rows = b.maxZ - b.minZ + 1 + pad * 2;
+
+  for (let y = b.minY; y <= b.maxY; y++) {
+    const px = camera.x + (b.minX - pad) * s + y * shiftX;
+    const pz = camera.y + (b.minZ - pad) * s - y * shiftY;
+
+    // 层间连接棱线：四角连向上一层，强化「层叠」观感
+    if (y < b.maxY) {
+      ctx.strokeStyle = th.blkEdgeSoft;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      const corners: Array<[number, number]> = [
+        [px, pz], [px + cols * s, pz], [px, pz + rows * s], [px + cols * s, pz + rows * s],
+      ];
+      for (const [cxp, czp] of corners) {
+        ctx.moveTo(cxp, czp);
+        ctx.lineTo(cxp + shiftX, czp - shiftY);
+      }
+      ctx.stroke();
+    }
+
+    // 卡片底：近不透明，让上层遮住下层
+    ctx.save();
+    ctx.globalAlpha = 0.92;
+    ctx.fillStyle = th.canvasBg;
+    ctx.fillRect(px, pz, cols * s, rows * s);
+    ctx.restore();
+
+    // 卡片网格
+    ctx.strokeStyle = th.blkEdgeSoft;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let gx = 0; gx <= cols; gx++) {
+      const lx = Math.round(px + gx * s) + 0.5;
+      ctx.moveTo(lx, pz);
+      ctx.lineTo(lx, pz + rows * s);
+    }
+    for (let gz = 0; gz <= rows; gz++) {
+      const lz = Math.round(pz + gz * s) + 0.5;
+      ctx.moveTo(px, lz);
+      ctx.lineTo(px + cols * s, lz);
+    }
+    ctx.stroke();
+    // 卡片边框
+    ctx.strokeStyle = th.blkEdgeHard;
+    ctx.strokeRect(px + 0.5, pz + 0.5, cols * s - 1, rows * s - 1);
+
+    // 层号标签（卡片左上角外）
+    ctx.font = `600 ${Math.max(9, Math.round(s * 0.34))}px "JetBrains Mono", monospace`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "bottom";
+    ctx.fillStyle = cssColor("--muted-foreground", "#8a8f99");
+    ctx.fillText(`Y = ${y}`, px, pz - 3);
+
+    // 本层元件
+    for (const [k, c] of world.cells) {
+      const [x, cy2, z] = parseKey(k);
+      if (cy2 !== y) continue;
+      const cxp = camera.x + x * s + y * shiftX;
+      const czp = camera.y + z * s - y * shiftY;
+      if (cxp > width || czp > height || cxp + s < 0 || czp + s < 0) continue;
+      ctx.save();
+      ctx.translate(cxp, czp);
+      drawCell(ctx, world, c, x, y, z, s, world.tick);
+      ctx.restore();
+    }
+  }
+}
+
+/** 3D 预览点击拾取：返回命中的最上层层号；未命中任何卡片返回 null */
+export function pick3DLayer(world: World, camera: Camera, px: number, py: number, gap = 0.55): number | null {
+  const b = worldBounds(world);
+  if (!b) return null;
+  const s = CELL * camera.zoom;
+  const shiftX = SHIFT3D_X * s;
+  const shiftY = gap * s;
+  const pad = 1;
+  for (let y = b.maxY; y >= b.minY; y--) {
+    const lx = (px - camera.x - y * shiftX) / s;
+    const lz = (py - camera.y + y * shiftY) / s;
+    if (lx >= b.minX - pad && lx <= b.maxX + 1 + pad && lz >= b.minZ - pad && lz <= b.maxZ + 1 + pad) return y;
+  }
+  return null;
+}
+
 /** 生成电路缩略图 dataURL（所有层投影，上层覆盖下层） */
 export function renderPreview(data: CircuitData, width = 320, height = 200): string {
   const world = WorldCls.fromJSON(data);
