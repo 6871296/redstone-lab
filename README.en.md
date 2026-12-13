@@ -1,5 +1,7 @@
 # Redstone Lab
 
+![Redstone Lab cover](./redstone-lab-social-card.png)
+
 > [中文 README → README.md](README.md)
 
 A full-stack web app for designing, running, and debugging Minecraft redstone circuits in the browser.

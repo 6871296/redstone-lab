@@ -1,5 +1,7 @@
 # Redstone Lab · 红石电路实验室
 
+![Redstone Lab 封面](./redstone-lab-social-card.png)
+
 > [English README → README.en.md](README.en.md)
 
 在浏览器里设计、运行并调试《我的世界》（Minecraft）红石电路的全栈网页应用。
