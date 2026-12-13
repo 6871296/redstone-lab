@@ -36,10 +36,12 @@ export const CATEGORIES: Array<{ id: BlockDef["category"]; name: string }> = [
 
 export const FACING_NAMES = ["北", "东", "南", "西"] as const;
 
-export type ToolId = "interact" | "pan" | "select";
+export type ToolId = "interact" | "pan" | "select" | "erase" | "picker";
 
 export const TOOLS: Array<{ id: ToolId; name: string; hint: string }> = [
   { id: "select", name: "选择", hint: "框选元件 · 拖动移动 · Ctrl+C/X/V 复制剪切粘贴 · Del 清空" },
   { id: "interact", name: "鼠标", hint: "点击切换元件状态 · 拖到别格松开移动元件 · 右键或长按打开属性" },
+  { id: "erase", name: "橡皮", hint: "按住拖动，划过的元件变成空气" },
+  { id: "picker", name: "选取元件", hint: "点击元件，松开后选中它作为当前笔刷" },
   { id: "pan", name: "平移", hint: "拖动平移画布" },
 ];
