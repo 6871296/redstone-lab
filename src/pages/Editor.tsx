@@ -22,8 +22,8 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
-  ArrowLeft, BoxSelect, Bug, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Globe, Layers, Layers3, Loader2,
-  Mouse, Package, Pause, Play, Redo2, Save, SkipForward, Square, Undo2, Move, Download, XIcon,
+  ArrowLeft, BoxSelect, Bug, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Eraser, Globe, Layers, Layers3, Loader2,
+  Mouse, Package, Pause, Pipette, Play, Redo2, Save, SkipForward, Square, Undo2, Move, Download, XIcon,
 } from "lucide-react";
 import { CellPropsDialog, type CellProps, type PropsPatch } from "@/components/CellPropsDialog";
 import { toast } from "sonner";
@@ -31,6 +31,8 @@ import { toast } from "sonner";
 const TOOL_ICONS: Record<ToolId, typeof Mouse> = {
   select: BoxSelect,
   interact: Mouse,
+  erase: Eraser,
+  picker: Pipette,
   pan: Move,
 };
 
@@ -1005,6 +1007,8 @@ export default function Editor() {
   const pinchRef = useRef<{ dist: number; zoom: number; cx: number; cy: number; wx: number; wz: number } | null>(null);
   const paintModeRef = useRef<"place" | "erase" | null>(null);
   const lastCellRef = useRef<{ x: number; z: number } | null>(null);
+  /** 选取元件工具：按下时暂存落点处的元件类型，松开时选中为笔刷 */
+  const pickPendingRef = useRef<{ t: BlockType } | null>(null);
   /** 鼠标工具按下后拖动的元件 */
   const cellDragRef = useRef<{ x: number; z: number; raw: string } | null>(null);
   /** 拖动中的目标格（null = 还在原格，松开时切换状态） */
@@ -1102,6 +1106,24 @@ export default function Editor() {
         selRef.current = { x0: cell.x, z0: cell.z, x1: cell.x, z1: cell.z };
         setSelCount(0);
       }
+      return;
+    }
+    if (tool === "erase") {
+      if (readOnly || debugMode || e.button !== 0) return;
+      // 橡皮：按住拖动，划过的元件变成空气（复用画线插值，快速拖动不跳格）
+      const cell = toCell(px, py);
+      lastCellRef.current = cell;
+      paintModeRef.current = "erase";
+      eraseAt(cell.x, cell.z);
+      return;
+    }
+    if (tool === "picker") {
+      if (e.button !== 0) return;
+      // 选取元件：按下时暂存落点处的元件类型，松开时选中为笔刷
+      const cell = toCell(px, py);
+      lastCellRef.current = cell;
+      const c = worldRef.current.cells.get(keyOf(cell.x, layer, cell.z));
+      pickPendingRef.current = c ? { t: c.t } : null;
       return;
     }
     if (readOnly) return;
@@ -1232,6 +1254,20 @@ export default function Editor() {
         }
         panStartRef.current = null;
         downPos3dRef.current = null;
+        return;
+      }
+      // 选取元件工具：松开时把按下时落点处的元件选为当前笔刷
+      if (tool === "picker") {
+        const picked = pickPendingRef.current;
+        pickPendingRef.current = null;
+        if (picked) {
+          setBrush(picked.t);
+          setTool(null);
+          toast.success(`已选取「${BLOCK_DEFS[picked.t].name}」作为当前元件`);
+        }
+        panStartRef.current = null;
+        paintModeRef.current = null;
+        lastCellRef.current = null;
         return;
       }
       // 长按已触发属性弹窗：本次按压不再产生切换/移动
@@ -1647,7 +1683,7 @@ export default function Editor() {
             }}
             className="h-7 flex-1 px-2 text-center font-mono text-[11px]"
             aria-label="输入层号"
-          />
+        />
           <span className="shrink-0 text-[10px] text-muted-foreground">/ {MAX_LAYER} · Enter 跳转</span>
         </div>
         <p className="mt-1.5 text-[11px] text-muted-foreground">下方各层以残影显示，越远越淡（每远一层透明度减半）；红石粉可跨层连接。</p>
