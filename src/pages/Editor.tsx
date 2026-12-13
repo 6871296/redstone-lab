@@ -776,7 +776,6 @@ export default function Editor() {
   const clipboardRef = useRef<Array<{ dx: number; dz: number; raw: string }> | null>(null);
   const clipAnchorRef = useRef<{ x: number; z: number } | null>(null);
   const ghostAnchorRef = useRef<{ x: number; z: number } | null>(null);
-
   /** 结构导入预览：记录 dy 偏移，粘贴时写入对应层 */
   const [ghostOn, setGhostOn] = useState(false);
   const ghostDyRef = useRef(0);
