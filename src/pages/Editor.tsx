@@ -1683,7 +1683,7 @@ export default function Editor() {
             }}
             className="h-7 flex-1 px-2 text-center font-mono text-[11px]"
             aria-label="输入层号"
-        />
+          />
           <span className="shrink-0 text-[10px] text-muted-foreground">/ {MAX_LAYER} · Enter 跳转</span>
         </div>
         <p className="mt-1.5 text-[11px] text-muted-foreground">下方各层以残影显示，越远越淡（每远一层透明度减半）；红石粉可跨层连接。</p>
