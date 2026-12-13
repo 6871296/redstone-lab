@@ -1144,7 +1144,7 @@ export default function Editor() {
     // 捏合缩放：锚定初始中点下的世界点，画面位置不随双指移动而平移
     if (pinchRef.current && pointersRef.current.size >= 2) {
       const pts = [...pointersRef.current.values()];
-      const dist = Math.hypot(pts[0].x - pts[1].x, pts[1].y - pts[0].y);
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
       const cam = preview3D ? cam3dRef.current : cameraRef.current;
       const newZoom = Math.min(3, Math.max(0.35, pinchRef.current.zoom * (dist / pinchRef.current.dist)));
       cam.zoom = newZoom;
