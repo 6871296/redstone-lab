@@ -1,6 +1,9 @@
 import { Link, useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
-import { Plus } from "lucide-react";
+import { Github, Plus } from "lucide-react";
+
+/** GitHub 仓库地址（页头右上角跳转） */
+export const REPO_URL = "https://github.com/6871296/redstone-lab";
 
 /** 红底白线电路板图标：走线延伸至边缘，无外框轮廓 */
 function LogoMark({ className }: { className?: string }) {
@@ -33,10 +36,15 @@ export function Logo({ compact = false }: { compact?: boolean }) {
 export default function AppHeader() {
   const navigate = useNavigate();
   return (
-    <header className="sticky top-0 z-40 border-b border-border bg-background/90 backdrop-blur">
+    <header className="sticky top-0 z-40 rounded-b-2xl bg-white shadow-sm dark:bg-card">
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4">
         <Logo />
         <div className="ml-auto flex items-center gap-2">
+          <Button size="sm" variant="ghost" asChild className="h-9 px-2.5 sm:px-3" title="GitHub 仓库">
+            <a href={REPO_URL} target="_blank" rel="noreferrer">
+              <Github className="h-4 w-4 sm:mr-1" /> <span className="hidden sm:inline">GitHub</span>
+            </a>
+          </Button>
           <Button size="sm" onClick={() => navigate("/editor")} className="h-9 px-2.5 sm:px-3">
             <Plus className="h-4 w-4 sm:mr-1" /> <span className="hidden sm:inline">新建电路</span>
           </Button>
