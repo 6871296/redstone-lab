@@ -4,7 +4,7 @@ import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
 import { World, keyOf, parseKey, MAX_LAYER, type SimCell, type SimEvent } from "@/game/engine";
 import { findExample } from "@/game/examples";
-import { CELL, drawCell, drawWorld, drawWorld3D, pick3DLayer, worldBounds, type Camera } from "@/game/renderer";
+import { CELL, drawCell, drawWorld, drawWorld3D, pick3DLayer, worldBounds, SKEW3D, type Camera } from "@/game/renderer";
 import { BLOCK_DEFS, CATEGORIES, FACING_NAMES, TOOLS, type ToolId } from "@/game/palette";
 import { blockIconUrl } from "@/game/icons";
 import { playNote } from "@/game/audio";
@@ -173,14 +173,16 @@ export default function Editor() {
     const cols = b.maxX - b.minX + 1 + pad * 2;
     const rows = b.maxZ - b.minZ + 1 + pad * 2;
     const layers = b.maxY - b.minY;
+    // 斜切会让卡片在竖直方向额外占 SKEW3D * cols 的高度，取景时一并计入
     const zoom = Math.max(0.3, Math.min(2,
       (wrap.clientWidth * 0.85) / ((cols + layers * 0.42) * CELL),
-      (wrap.clientHeight * 0.8) / ((rows + layers * gap3d) * CELL)));
+      (wrap.clientHeight * 0.8) / ((rows + SKEW3D * cols + layers * gap3d) * CELL)));
     const s = CELL * zoom;
+    const centerU = ((b.minX - pad + b.maxX + 1 + pad) / 2) * s;
     cam3dRef.current = {
       zoom,
-      x: wrap.clientWidth / 2 - ((b.minX - pad + b.maxX + 1 + pad) / 2) * s - ((b.minY + b.maxY) / 2) * 0.42 * s,
-      y: wrap.clientHeight / 2 - ((b.minZ - pad + b.maxZ + 1 + pad) / 2) * s + ((b.minY + b.maxY) / 2) * gap3d * s,
+      x: wrap.clientWidth / 2 - centerU - ((b.minY + b.maxY) / 2) * 0.42 * s,
+      y: wrap.clientHeight / 2 - ((b.minZ - pad + b.maxZ + 1 + pad) / 2) * s + ((b.minY + b.maxY) / 2) * gap3d * s + SKEW3D * centerU,
     };
   }, [gap3d]);
 
@@ -1142,7 +1144,7 @@ export default function Editor() {
     // 捏合缩放：锚定初始中点下的世界点，画面位置不随双指移动而平移
     if (pinchRef.current && pointersRef.current.size >= 2) {
       const pts = [...pointersRef.current.values()];
-      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[1].y - pts[0].y);
       const cam = preview3D ? cam3dRef.current : cameraRef.current;
       const newZoom = Math.min(3, Math.max(0.35, pinchRef.current.zoom * (dist / pinchRef.current.dist)));
       cam.zoom = newZoom;
