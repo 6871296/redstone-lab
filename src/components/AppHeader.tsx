@@ -46,7 +46,7 @@ export default function AppHeader() {
             </a>
           </Button>
           <Button size="sm" onClick={() => navigate("/editor")} className="h-9 px-2.5 sm:px-3">
-            <Plus className="h-4 w-4 sm:mr-1" /> <span className="hidden sm:inline">新建电路</span>
+            <Plus className="h-4 w-4 sm:mr-1" /> <span className="hidden sm:inline">打开编辑器</span>
           </Button>
         </div>
       </div>
