@@ -666,6 +666,8 @@ export function drawWorld(ctx: CanvasRenderingContext2D, world: World, o: DrawOp
 // ---------- 3D 分层预览（类似 PPT「重新排序对象」的层叠卡片视图） ----------
 /** 每层升高的水平偏移（格单位），制造向右上的轴测错位 */
 const SHIFT3D_X = 0.42;
+/** 每层画面的斜切量：水平边随 x 上抬，竖边保持竖直，整层变成斜过来的平行四边形（仿 PPT「重新排序对象」） */
+export const SKEW3D = 0.3;
 
 export interface Draw3DOptions {
   camera: Camera;
@@ -689,7 +691,7 @@ export function worldBounds(world: World): { minX: number; maxX: number; minY: n
 }
 
 /**
- * 3D 分层预览：每层画成一张向上堆叠的「卡片」，
+ * 3D 分层预览：每层画成一张向上堆叠、整体斜切的「卡片」（平行四边形平面），
  * 下层被上层半遮挡产生纵深；模拟状态实时反映（充能颜色/数字照常）。
  */
 export function drawWorld3D(ctx: CanvasRenderingContext2D, world: World, o: Draw3DOptions) {
@@ -705,31 +707,40 @@ export function drawWorld3D(ctx: CanvasRenderingContext2D, world: World, o: Draw
   const pad = 1;
   const cols = b.maxX - b.minX + 1 + pad * 2;
   const rows = b.maxZ - b.minZ + 1 + pad * 2;
+  const ox = (b.minX - pad) * s;
+  const oz = (b.minZ - pad) * s;
 
   for (let y = b.minY; y <= b.maxY; y++) {
-    const px = camera.x + (b.minX - pad) * s + y * shiftX;
-    const pz = camera.y + (b.minZ - pad) * s - y * shiftY;
+    const baseX = camera.x + y * shiftX;
+    const baseY = camera.y - y * shiftY;
 
-    // 层间连接棱线：四角连向上一层，强化「层叠」观感
+    // 层间连接棱线：斜切后的四角连向上一层，强化「层叠」观感
     if (y < b.maxY) {
       ctx.strokeStyle = th.blkEdgeSoft;
       ctx.lineWidth = 1;
       ctx.beginPath();
       const corners: Array<[number, number]> = [
-        [px, pz], [px + cols * s, pz], [px, pz + rows * s], [px + cols * s, pz + rows * s],
+        [ox, oz], [ox + cols * s, oz], [ox, oz + rows * s], [ox + cols * s, oz + rows * s],
       ];
-      for (const [cxp, czp] of corners) {
-        ctx.moveTo(cxp, czp);
-        ctx.lineTo(cxp + shiftX, czp - shiftY);
+      for (const [u, v] of corners) {
+        const sx = baseX + u;
+        const sy = baseY + v - SKEW3D * u;
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + shiftX, sy - shiftY);
       }
       ctx.stroke();
     }
+
+    // 整层在「斜切坐标系」里绘制：(u,v) → (u, v - SKEW3D·u)，卡片成为斜过来的平行四边形
+    ctx.save();
+    ctx.translate(baseX, baseY);
+    ctx.transform(1, -SKEW3D, 0, 1, 0, 0);
 
     // 卡片底：近不透明，让上层遮住下层
     ctx.save();
     ctx.globalAlpha = 0.92;
     ctx.fillStyle = th.canvasBg;
-    ctx.fillRect(px, pz, cols * s, rows * s);
+    ctx.fillRect(ox, oz, cols * s, rows * s);
     ctx.restore();
 
     // 卡片网格
@@ -737,39 +748,42 @@ export function drawWorld3D(ctx: CanvasRenderingContext2D, world: World, o: Draw
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let gx = 0; gx <= cols; gx++) {
-      const lx = Math.round(px + gx * s) + 0.5;
-      ctx.moveTo(lx, pz);
-      ctx.lineTo(lx, pz + rows * s);
+      const lx = ox + gx * s;
+      ctx.moveTo(lx, oz);
+      ctx.lineTo(lx, oz + rows * s);
     }
     for (let gz = 0; gz <= rows; gz++) {
-      const lz = Math.round(pz + gz * s) + 0.5;
-      ctx.moveTo(px, lz);
-      ctx.lineTo(px + cols * s, lz);
+      const lz = oz + gz * s;
+      ctx.moveTo(ox, lz);
+      ctx.lineTo(ox + cols * s, lz);
     }
     ctx.stroke();
     // 卡片边框
     ctx.strokeStyle = th.blkEdgeHard;
-    ctx.strokeRect(px + 0.5, pz + 0.5, cols * s - 1, rows * s - 1);
+    ctx.strokeRect(ox, oz, cols * s, rows * s);
 
-    // 层号标签（卡片左上角外）
+    // 本层元件（跟随平面一起斜切，产生「贴在斜面上」的观感）
+    for (const [k, c] of world.cells) {
+      const [x, cy2, z] = parseKey(k);
+      if (cy2 !== y) continue;
+      const u = x * s;
+      const v = z * s;
+      const sx = baseX + u;
+      const sy = baseY + v - SKEW3D * u;
+      if (sx > width + s || sy > height + s || sx + s < -s || sy + s < -s) continue;
+      ctx.save();
+      ctx.translate(u, v);
+      drawCell(ctx, world, c, x, y, z, s, world.tick);
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // 层号标签（斜切后卡片左上角外，屏幕坐标绘制避免文字被斜切）
     ctx.font = `600 ${Math.max(9, Math.round(s * 0.34))}px "JetBrains Mono", monospace`;
     ctx.textAlign = "left";
     ctx.textBaseline = "bottom";
     ctx.fillStyle = cssColor("--muted-foreground", "#8a8f99");
-    ctx.fillText(`Y = ${y}`, px, pz - 3);
-
-    // 本层元件
-    for (const [k, c] of world.cells) {
-      const [x, cy2, z] = parseKey(k);
-      if (cy2 !== y) continue;
-      const cxp = camera.x + x * s + y * shiftX;
-      const czp = camera.y + z * s - y * shiftY;
-      if (cxp > width || czp > height || cxp + s < 0 || czp + s < 0) continue;
-      ctx.save();
-      ctx.translate(cxp, czp);
-      drawCell(ctx, world, c, x, y, z, s, world.tick);
-      ctx.restore();
-    }
+    ctx.fillText(`Y = ${y}`, baseX + ox, baseY + oz - SKEW3D * ox - 3);
   }
 }
 
@@ -782,8 +796,11 @@ export function pick3DLayer(world: World, camera: Camera, px: number, py: number
   const shiftY = gap * s;
   const pad = 1;
   for (let y = b.maxY; y >= b.minY; y--) {
-    const lx = (px - camera.x - y * shiftX) / s;
-    const lz = (py - camera.y + y * shiftY) / s;
+    // 逆变换：先去掉相机与层叠偏移，再反向斜切（v = py' + SKEW3D·u）
+    const u = px - camera.x - y * shiftX;
+    const v = py - camera.y + y * shiftY + SKEW3D * u;
+    const lx = u / s;
+    const lz = v / s;
     if (lx >= b.minX - pad && lx <= b.maxX + 1 + pad && lz >= b.minZ - pad && lz <= b.maxZ + 1 + pad) return y;
   }
   return null;
