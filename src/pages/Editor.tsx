@@ -4,7 +4,7 @@ import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
 import { World, keyOf, parseKey, MAX_LAYER, type SimCell, type SimEvent } from "@/game/engine";
 import { findExample } from "@/game/examples";
-import { CELL, drawCell, drawWorld, drawWorld3D, pick3DLayer, worldBounds, SKEW3D, type Camera } from "@/game/renderer";
+import { CELL, drawCell, drawWorld, drawWorld3D, pick3DLayer, worldBounds, SHIFT3D_X, TILT3D_C, TILT3D_S, type Camera } from "@/game/renderer";
 import { BLOCK_DEFS, CATEGORIES, FACING_NAMES, TOOLS, type ToolId } from "@/game/palette";
 import { blockIconUrl } from "@/game/icons";
 import { playNote } from "@/game/audio";
@@ -104,6 +104,8 @@ export default function Editor() {
   const [preview3D, setPreview3D] = useState(false);
   const [gap3d, setGap3d] = useState(0.55); // 层间距（格单位）
   const downPos3dRef = useRef<{ x: number; y: number } | null>(null); // 按下点，用于区分拖动与点击
+  const [hover3dLayer, setHover3dLayer] = useState<number | null>(null); // 悬停的图层卡片（更高层飞出、本层及以下关掉透明）
+  const flyAnimRef = useRef<Map<number, number>>(new Map()); // 各层飞出动画的当前像素偏移（drawWorld3D 逐帧推进）
 
   // ---------- 调试模式：停止模拟、收起侧栏、顶部控件、可选 tick 记录与回放 ----------
   const [debugMode, setDebugMode] = useState(false);
@@ -166,7 +168,7 @@ export default function Editor() {
     };
   }, []);
 
-  /** 3D 分层预览：按电路包围盒（含层叠偏移）居中取景 */
+  /** 3D 分层预览：按电路包围盒（含侧转投影与层叠错位）居中取景 */
   const fit3DCamera = useCallback(() => {
     const b = worldBounds(worldRef.current);
     const wrap = wrapRef.current;
@@ -175,16 +177,18 @@ export default function Editor() {
     const cols = b.maxX - b.minX + 1 + pad * 2;
     const rows = b.maxZ - b.minZ + 1 + pad * 2;
     const layers = b.maxY - b.minY;
-    // 斜切会让卡片在竖直方向额外占 SKEW3D * cols 的高度，取景时一并计入
+    // 侧转投影：x 轴压扁为 TILT3D_C、竖直方向额外占 TILT3D_S * cols，逐层向右上错位
     const zoom = Math.max(0.3, Math.min(2,
-      (wrap.clientWidth * 0.85) / ((cols + layers * 0.42) * CELL),
-      (wrap.clientHeight * 0.8) / ((rows + SKEW3D * cols + layers * gap3d) * CELL)));
+      (wrap.clientWidth * 0.85) / ((TILT3D_C * cols + layers * SHIFT3D_X) * CELL),
+      (wrap.clientHeight * 0.8) / ((rows + TILT3D_S * cols + layers * gap3d) * CELL)));
     const s = CELL * zoom;
-    const centerU = ((b.minX - pad + b.maxX + 1 + pad) / 2) * s;
+    const midUx = (b.minX - pad + b.maxX + 1 + pad) / 2;
+    const midVz = (b.minZ - pad + b.maxZ + 1 + pad) / 2;
+    const midY = (b.minY + b.maxY) / 2;
     cam3dRef.current = {
       zoom,
-      x: wrap.clientWidth / 2 - centerU - ((b.minY + b.maxY) / 2) * 0.42 * s,
-      y: wrap.clientHeight / 2 - ((b.minZ - pad + b.maxZ + 1 + pad) / 2) * s + ((b.minY + b.maxY) / 2) * gap3d * s + SKEW3D * centerU,
+      x: wrap.clientWidth / 2 - midY * SHIFT3D_X * s - TILT3D_C * midUx * s,
+      y: wrap.clientHeight / 2 + midY * gap3d * s + TILT3D_S * midUx * s - midVz * s,
     };
   }, [gap3d]);
 
@@ -268,7 +272,14 @@ export default function Editor() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     // 3D 分层预览：整幅交给层叠视图，不画框选/幽灵等 2D 叠加层
     if (preview3D) {
-      drawWorld3D(ctx, worldRef.current, { camera: cam3dRef.current, width: w, height: h, gap: gap3d });
+      drawWorld3D(ctx, worldRef.current, {
+        camera: cam3dRef.current,
+        width: w,
+        height: h,
+        gap: gap3d,
+        hoverLayer: hover3dLayer,
+        flyAnim: flyAnimRef.current,
+      });
       return;
     }
     drawWorld(ctx, worldRef.current, {
@@ -377,7 +388,7 @@ export default function Editor() {
       ctx.strokeRect(px + 0.5, pz + 0.5, sw - 1, sh - 1);
       ctx.setLineDash([]);
     }
-  }, [layer, preview3D, gap3d]);
+  }, [layer, preview3D, gap3d, hover3dLayer]);
 
   useEffect(() => {
     let raf = 0;
@@ -833,9 +844,13 @@ export default function Editor() {
       }
       cancelGhost();
       clearSelection();
+      flyAnimRef.current.clear();
+      setHover3dLayer(null);
       fit3DCamera();
       setPreview3D(true);
     } else {
+      flyAnimRef.current.clear();
+      setHover3dLayer(null);
       setPreview3D(false);
     }
   }, [preview3D, fit3DCamera, cancelGhost, clearSelection]);
@@ -1175,12 +1190,15 @@ export default function Editor() {
       return;
     }
 
-    // 3D 预览：拖动平移，不更新悬停/框选/绘制等 2D 交互
+    // 3D 预览：拖动平移，不更新框选/绘制等 2D 交互；但要做图层卡片悬停拾取
     if (preview3D) {
       if (panStartRef.current) {
         cam3dRef.current.x = panStartRef.current.camX + (px - panStartRef.current.px);
         cam3dRef.current.y = panStartRef.current.camY + (py - panStartRef.current.py);
       }
+      // 悬停某层卡片：比它高的层飞出画面，本层及以下关掉透明（隔离查看）
+      const hit = pick3DLayer(worldRef.current, cam3dRef.current, px, py, gap3d, flyAnimRef.current);
+      if (hit !== hover3dLayer) setHover3dLayer(hit);
       return;
     }
 
@@ -1244,9 +1262,11 @@ export default function Editor() {
           const { px, py } = localPos(e);
           const moved = Math.hypot(px - downPos3dRef.current.x, py - downPos3dRef.current.y);
           if (moved < 6) {
-            const hit = pick3DLayer(worldRef.current, cam3dRef.current, px, py, gap3d);
+            const hit = pick3DLayer(worldRef.current, cam3dRef.current, px, py, gap3d, flyAnimRef.current);
             if (hit != null) {
               setLayer(hit);
+              flyAnimRef.current.clear();
+              setHover3dLayer(null);
               setPreview3D(false);
               toast.success(`已切换到图层 Y = ${hit}`);
             }
@@ -1402,7 +1422,7 @@ export default function Editor() {
           deleteSelection();
         }
       } else if (e.key === "Escape") {
-        if (preview3D) setPreview3D(false);
+        if (preview3D) toggle3D();
         else {
           cancelGhost();
           clearSelection();
@@ -1860,6 +1880,7 @@ export default function Editor() {
           <canvas
             ref={canvasRef}
             className="editor-canvas absolute inset-0 cursor-crosshair"
+            style={preview3D ? { cursor: hover3dLayer != null ? "pointer" : "grab" } : undefined}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
@@ -1886,7 +1907,7 @@ export default function Editor() {
           )}
           {preview3D && (
             <div className="absolute bottom-3 left-1/2 z-10 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-3 rounded-sm border border-primary/50 bg-card/90 px-3 py-1.5 text-[11px] text-muted-foreground backdrop-blur">
-              <span className="hidden md:inline">3D 分层预览 · 拖动平移 · 滚轮缩放 · 点击图层卡片进入该层编辑 · V / Esc 退出</span>
+              <span className="hidden md:inline">3D 分层预览 · 悬停隔离查看该层（更高层移出）· 点击进入该层编辑 · 拖动平移 · 滚轮缩放 · V / Esc 退出</span>
               <span className="md:hidden">点击图层卡片进入该层</span>
               <span className="flex shrink-0 items-center gap-1.5">
                 层间距
@@ -1899,7 +1920,7 @@ export default function Editor() {
                   onValueChange={([v]) => setGap3d(v / 100)}
                 />
               </span>
-              <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2" onClick={() => setPreview3D(false)}>退出</Button>
+              <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2" onClick={toggle3D}>退出</Button>
             </div>
           )}
           {/* 移动端底部快捷栏；调试模式收起（控件在顶部） */}
