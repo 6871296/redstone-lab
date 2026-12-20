@@ -119,9 +119,12 @@ function slab(ctx: CanvasRenderingContext2D, s: number, fill: string, stroke: st
   ctx.strokeRect(1.5, 1.5, s - 3, s - 3);
 }
 
-export function drawCell(ctx: CanvasRenderingContext2D, w: World, c: SimCell, x: number, y: number, z: number, s: number, tick: number) {
+/** 主题色缓存类型（批量绘制时由调用方传入，避免每格 getComputedStyle） */
+export type ThemeColors = ReturnType<typeof themeColors>;
+
+export function drawCell(ctx: CanvasRenderingContext2D, w: World, c: SimCell, x: number, y: number, z: number, s: number, tick: number, thOverride?: ThemeColors) {
   const cx = s / 2;
-  const th = themeColors();
+  const th = thOverride ?? themeColors();
   switch (c.t) {
     case "dust": {
       const col = dustColor(c.power);
@@ -600,7 +603,7 @@ export function drawWorld(ctx: CanvasRenderingContext2D, world: World, o: DrawOp
         if (px > width || pz > height || px + s < 0 || pz + s < 0) continue;
         ctx.save();
         ctx.translate(px, pz);
-        drawCell(ctx, world, c, x, y, z, s, world.tick);
+        drawCell(ctx, world, c, x, y, z, s, world.tick, th);
         ctx.restore();
       }
       ctx.restore();
@@ -619,7 +622,7 @@ export function drawWorld(ctx: CanvasRenderingContext2D, world: World, o: DrawOp
     if (px > width || pz > height || px + s < 0 || pz + s < 0) continue;
     ctx.save();
     ctx.translate(px, pz);
-    drawCell(ctx, world, c, x, y, z, s, world.tick);
+    drawCell(ctx, world, c, x, y, z, s, world.tick, th);
     ctx.restore();
   }
 
@@ -681,7 +684,8 @@ export function renderPreview(data: CircuitData, width = 320, height = 200): str
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = themeColors().canvasBg;
+  const th = themeColors();
+  ctx.fillStyle = th.canvasBg;
   ctx.fillRect(0, 0, width, height);
   const offX = (width - cols * s) / 2;
   const offZ = (height - rows * s) / 2;
@@ -695,7 +699,7 @@ export function renderPreview(data: CircuitData, width = 320, height = 200): str
     const [x, y, z] = parseKey(k);
     ctx.save();
     ctx.translate(offX + (x - minX) * s, offZ + (z - minZ) * s);
-    drawCell(ctx, world, c, x, y, z, s, world.tick);
+    drawCell(ctx, world, c, x, y, z, s, world.tick, th);
     ctx.restore();
   }
   return canvas.toDataURL("image/png");
