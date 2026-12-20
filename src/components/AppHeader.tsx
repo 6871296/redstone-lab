@@ -1,6 +1,9 @@
 import { Link, useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
-import { Github, Moon, Plus, Sun } from "lucide-react";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { CheckIcon, Github, Monitor, Moon, Plus, Sun } from "lucide-react";
 import { useTheme } from "@/hooks/useTheme";
 
 /** GitHub 仓库地址（页头右上角跳转） */
@@ -36,22 +39,40 @@ export function Logo({ compact = false }: { compact?: boolean }) {
 
 export default function AppHeader() {
   const navigate = useNavigate();
-  const { theme, toggleTheme } = useTheme();
+  const { theme, mode, setMode } = useTheme();
+  const ThemeIcon = mode === "system" ? Monitor : theme === "dark" ? Moon : Sun;
   return (
     <header className="sticky top-0 z-40 rounded-b-2xl bg-white shadow-sm dark:bg-card">
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4">
         <Logo />
         <div className="ml-auto flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-9 w-9 px-0"
-            onClick={toggleTheme}
-            title={theme === "dark" ? "切换到日间模式" : "切换到夜间模式"}
-            aria-label={theme === "dark" ? "切换到日间模式" : "切换到夜间模式"}
-          >
-            {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-9 w-9 px-0"
+                title="主题：日间 / 夜间 / 跟随系统"
+                aria-label="主题设置"
+              >
+                <ThemeIcon className="h-4 w-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-36">
+              <DropdownMenuItem onClick={() => setMode("light")}>
+                <Sun className="mr-2 h-4 w-4" /> 日间
+                {mode === "light" && <CheckIcon className="ml-auto h-3.5 w-3.5 text-primary" />}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setMode("dark")}>
+                <Moon className="mr-2 h-4 w-4" /> 夜间
+                {mode === "dark" && <CheckIcon className="ml-auto h-3.5 w-3.5 text-primary" />}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setMode("system")}>
+                <Monitor className="mr-2 h-4 w-4" /> 跟随系统
+                {mode === "system" && <CheckIcon className="ml-auto h-3.5 w-3.5 text-primary" />}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button size="sm" variant="ghost" asChild className="h-9 px-2.5 sm:px-3" title="GitHub 仓库">
             <a href={REPO_URL} target="_blank" rel="noreferrer">
               <Github className="h-4 w-4 sm:mr-1" /> <span className="hidden sm:inline">GitHub</span>
