@@ -230,9 +230,12 @@ export default function Editor() {
     const dpr = window.devicePixelRatio || 1;
     const w = wrap.clientWidth;
     const h = wrap.clientHeight;
-    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
-      canvas.width = w * dpr;
-      canvas.height = h * dpr;
+    // 像素尺寸取整后再比较，避免非整数 DPR（如 1.25）下每帧反复重分配画布
+    const pw = Math.round(w * dpr);
+    const ph = Math.round(h * dpr);
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw;
+      canvas.height = ph;
       canvas.style.width = `${w}px`;
       canvas.style.height = `${h}px`;
     }
@@ -245,7 +248,7 @@ export default function Editor() {
       height: h,
       hover: hoverRef.current,
       hoverValid:
-        tool === null && hoverRef.current
+          tool === null && hoverRef.current
           ? worldRef.current.canPlace(hoverRef.current.x, layer, hoverRef.current.z, {
               t: brush,
               f: BLOCK_DEFS[brush].directional ? facing : 0,
@@ -516,7 +519,8 @@ export default function Editor() {
       if (snaps.length === 0) return;
       const cur = worldRef.current.tick;
       setViewTick(target);
-      if (target >= cur) {
+      if (target >=
+          cur) {
         // 回到最新：若有暂存的真实世界则恢复
         if (simWorldRef.current) {
           worldRef.current = simWorldRef.current;
@@ -823,7 +827,11 @@ export default function Editor() {
     ghostAnchorRef.current = { x: anchor.x, z: anchor.z };
     setGhostOn(true);
     setGhostInfo(null);
-    if (clipLayer !== layer) setLayer(clipLayer);
+    // 跨层粘贴：切层会触发「切层清空粘贴预览」副作用，先抑制一次（见 clearOnSwitchRef）
+    if (clipLayer !== layer) {
+      clearOnSwitchRef.current = false;
+      setLayer(clipLayer);
+    }
     toast.info("移动鼠标选择粘贴位置，点击或 Ctrl+V 放下 · Esc 取消");
   }, [layer, readOnly, debugMode]);
 
@@ -860,9 +868,40 @@ export default function Editor() {
       const hgt = maxZ - minZ + 1;
       const sc = Math.min(1, 24 / wdt, 24 / hgt);
       const r = (v: number) => (sc >= 1 ? v : Math.round(v * sc));
+      // 逐坐标取整可能把相邻元件重叠到同一格（dedupe 后原件丢失）；
+      // 先建立整格映射，再对被挤掉的元件按距离外扩找最近空位，保证不丢件
+      const taken = new Set<string>();
       const items: Array<{ dx: number; dz: number; raw: string }> = [];
+      // 致密结构（如满铺平面）缩到 24 格时溢出可能很多，搜索半径要覆盖最坏情况
+      const maxRing = Math.ceil(Math.sqrt(parsed.length)) + 2;
       for (const c of parsed) {
-        items.push({ dx: r(c.x - minX), dz: r(c.z - minZ), raw: JSON.stringify(c.p) });
+        const wantX = r(c.x - minX);
+        const wantZ = r(c.z - minZ);
+        let bx = -1;
+        let bz = -1;
+        if (!taken.has(`${wantX},${wantZ}`)) {
+          bx = wantX;
+          bz = wantZ;
+        } else {
+          // 从目标格按方环外扩找最近空位
+          outer: for (let ring = 1; ring <= maxRing; ring++) {
+            for (let ox = -ring; ox <= ring; ox++) {
+              for (let oz = -ring; oz <= ring; oz++) {
+                if (Math.max(Math.abs(ox), Math.abs(oz)) !== ring) continue;
+                const nx = wantX + ox;
+                const nz = wantZ + oz;
+                if (nx < 0 || nz < 0 || taken.has(`${nx},${nz}`)) continue;
+                bx = nx;
+                bz = nz;
+                break outer;
+              }
+            }
+          }
+        }
+        // 找不到空位（理论上不可能）就跳过该元件，绝不产生重叠
+        if (bx < 0) continue;
+        taken.add(`${bx},${bz}`);
+        items.push({ dx: bx, dz: bz, raw: JSON.stringify(c.p) });
       }
       clipboardRef.current = items;
       clipAnchorRef.current = null;
@@ -908,10 +947,14 @@ export default function Editor() {
     return placed > 0;
   }, [layer, readOnly, pushHistory, cancelGhost]);
 
-  // 切换工具或图层时清空选区与粘贴预览
+  // 切换工具或图层时清空选区与粘贴预览；跨层粘贴会先抑制一次（见 startPaste）
+  const clearOnSwitchRef = useRef(true);
   useEffect(() => {
-    clearSelection();
-    cancelGhost();
+    if (clearOnSwitchRef.current) {
+      clearSelection();
+      cancelGhost();
+    }
+    clearOnSwitchRef.current = true;
   }, [tool, layer, clearSelection, cancelGhost]);
 
   const applyHistory = useCallback((entries: HistoryEntry[], dir: "undo" | "redo") => {
