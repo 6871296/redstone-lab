@@ -466,4 +466,48 @@ describe("帧静态判定", () => {
     w2.restoreSnapshot(w.snapshot());
     expect(w2.stateSignature()).toBe(w.stateSignature());
   });
+
+  it("侦测器：观察静止空气只在放置时产生一次基线脉冲", () => {
+    const w = new World();
+    w.place(0, 0, 0, { t: "observer", f: 1 });
+    const pulseTicks: number[] = [];
+    for (let t = 0; t < 10; t++) {
+      w.step();
+      const o = w.cells.get(keyOf(0, 0, 0))!;
+      if (w.tick < o.pulseUntil) pulseTicks.push(w.tick);
+    }
+    // "INIT" 基线只触发一次：pulseUntil = tick+2，恰好覆盖 2 个 tick
+    expect(pulseTicks).toEqual([1, 2]);
+  });
+
+  it("侦测器对拍：双侦测器互相触发形成持续振荡", () => {
+    const w = new World();
+    w.place(2, 0, 0, { t: "observer", f: 1 });
+    w.place(3, 0, 0, { t: "observer", f: 3 });
+    w.place(1, 0, 0, { t: "lamp", f: 0 });
+    w.place(4, 0, 0, { t: "lamp", f: 0 });
+    const a: boolean[] = [];
+    const b: boolean[] = [];
+    for (let t = 0; t < 20; t++) {
+      w.step();
+      a.push(w.cells.get(keyOf(1, 0, 0))!.lit);
+      b.push(w.cells.get(keyOf(4, 0, 0))!.lit);
+    }
+    const flips = (arr: boolean[]) => arr.filter((s, i) => i > 0 && s !== arr[i - 1]).length;
+    expect(flips(a)).toBeGreaterThanOrEqual(3);
+    expect(flips(b)).toBeGreaterThanOrEqual(3);
+  });
+
+  it("侦测器：观察格变化触发脉冲，指向背面的灯被点亮", () => {
+    const w = new World();
+    w.place(1, 0, 0, { t: "observer", f: 1 }); // 脸朝东，背面朝西
+    w.place(0, 0, 0, { t: "lamp", f: 0 });
+    // 前几 tick 消耗掉放置基线脉冲，等灯灭
+    for (let t = 0; t < 4; t++) w.step();
+    expect(w.cells.get(keyOf(0, 0, 0))!.lit).toBe(false);
+    // 脸前（东侧）放一个方块：状态变化 → 脉冲
+    w.place(2, 0, 0, { t: "block", f: 0 });
+    w.step();
+    expect(w.cells.get(keyOf(0, 0, 0))!.lit).toBe(true);
+  });
 });
