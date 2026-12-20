@@ -248,7 +248,7 @@ export default function Editor() {
       height: h,
       hover: hoverRef.current,
       hoverValid:
-          tool === null && hoverRef.current
+        tool === null && hoverRef.current
           ? worldRef.current.canPlace(hoverRef.current.x, layer, hoverRef.current.z, {
               t: brush,
               f: BLOCK_DEFS[brush].directional ? facing : 0,
@@ -519,8 +519,7 @@ export default function Editor() {
       if (snaps.length === 0) return;
       const cur = worldRef.current.tick;
       setViewTick(target);
-      if (target >=
-          cur) {
+      if (target >= cur) {
         // 回到最新：若有暂存的真实世界则恢复
         if (simWorldRef.current) {
           worldRef.current = simWorldRef.current;
