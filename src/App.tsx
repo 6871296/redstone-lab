@@ -1,7 +1,8 @@
 import { Routes, Route } from "react-router";
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy } from "react";
 import Home from "./pages/Home";
 import { Toaster } from "@/components/ui/sonner";
+import { useTheme } from "@/hooks/useTheme";
 
 // 路由级代码分割：首页保持直出，编辑器等重页面按需加载
 const Editor = lazy(() => import("./pages/Editor"));
@@ -18,16 +19,8 @@ function RouteFallback() {
 }
 
 export default function App() {
-  // 跟随系统亮/暗主题：监听变化并触发重渲染（画布与图标缓存随之更新）
-  const [theme, setTheme] = useState<"light" | "dark">(() =>
-    typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark",
-  );
-  useEffect(() => {
-    const mq = window.matchMedia("(prefers-color-scheme: light)");
-    const onChange = (e: MediaQueryListEvent) => setTheme(e.matches ? "light" : "dark");
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
+  // 主题（手动切换或跟随系统，见 useTheme）：key 触发页面重挂载，画布与图标缓存随之更新
+  const { theme } = useTheme();
   return (
     <>
       <Suspense fallback={<RouteFallback />}>

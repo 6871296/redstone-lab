@@ -28,8 +28,8 @@ export interface IconOverrides {
 
 /** 当前主题标识（亮/暗），主题切换后图标缓存自动失效 */
 function themeKey(): string {
-  if (typeof window === "undefined") return "dark";
-  return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  if (typeof document === "undefined") return "dark";
+  return document.documentElement.classList.contains("light") ? "light" : "dark";
 }
 
 /** 渲染指定状态的元件图标（不缓存——用于属性弹窗实时预览） */

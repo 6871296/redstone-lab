@@ -9,6 +9,19 @@
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <title>红石电路设计器 · Redstone Lab</title>
+    <script>
+      // 防闪烁：首帧前按用户选择（localStorage）或系统偏好预置主题 class，与 useTheme 保持一致
+      (function () {
+        var t = localStorage.getItem("redstone-lab-theme");
+        if (t !== "light" && t !== "dark") {
+          t = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+        }
+        var root = document.documentElement;
+        root.classList.add(t);
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute("content", t === "light" ? "#f1eee7" : "#050810");
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

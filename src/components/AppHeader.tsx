@@ -1,6 +1,7 @@
 import { Link, useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
-import { Github, Plus } from "lucide-react";
+import { Github, Moon, Plus, Sun } from "lucide-react";
+import { useTheme } from "@/hooks/useTheme";
 
 /** GitHub 仓库地址（页头右上角跳转） */
 export const REPO_URL = "https://github.com/6871296/redstone-lab";
@@ -35,11 +36,22 @@ export function Logo({ compact = false }: { compact?: boolean }) {
 
 export default function AppHeader() {
   const navigate = useNavigate();
+  const { theme, toggleTheme } = useTheme();
   return (
     <header className="sticky top-0 z-40 rounded-b-2xl bg-white shadow-sm dark:bg-card">
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4">
         <Logo />
         <div className="ml-auto flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-9 w-9 px-0"
+            onClick={toggleTheme}
+            title={theme === "dark" ? "切换到日间模式" : "切换到夜间模式"}
+            aria-label={theme === "dark" ? "切换到日间模式" : "切换到夜间模式"}
+          >
+            {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </Button>
           <Button size="sm" variant="ghost" asChild className="h-9 px-2.5 sm:px-3" title="GitHub 仓库">
             <a href={REPO_URL} target="_blank" rel="noreferrer">
               <Github className="h-4 w-4 sm:mr-1" /> <span className="hidden sm:inline">GitHub</span>
