@@ -147,6 +147,15 @@ export const circuitsRouter = createRouter({
       if (row.userId !== ctx.user.id) {
         throw new TRPCError({ code: "FORBIDDEN", message: "只能修改自己的电路" });
       }
+      // 未提供任何可更新字段时直接返回，避免 drizzle 空 SET 抛 500
+      if (
+        input.name === undefined &&
+        input.description === undefined &&
+        input.data === undefined &&
+        input.isPublic === undefined
+      ) {
+        return { ok: true };
+      }
       const db = getDb();
       await db
         .update(circuits)

@@ -8,18 +8,17 @@ import { drawWorld, type Camera } from "@/game/renderer";
 import { Button } from "@/components/ui/button";
 import { ArrowRight, Cpu, Grid3X3, Save, Share2, Zap } from "lucide-react";
 
-/** 首页顶部实时运行的示例电路（火把闪烁器 + 中继器延迟链） */
+/** 首页顶部实时运行的示例电路（火把闪烁器 + 中继器延迟链 + 侦测器门铃） */
 function buildDemoWorld(): World {
   const w = new World();
-  // 火把闪烁器（火把依附侧墙）
+  // 火把闪烁器：火把点亮身旁的粉，粉经 (0,0,1) 弱充能方块反相熄灭火把（与「火把闪烁时钟」示例同构）
   w.place(0, 0, 0, { t: "block", f: 0 });
   w.place(1, 0, 0, { t: "torch", f: 3, w: true });
-  w.place(0, 1, 0, { t: "dust", f: 0 });
-  w.place(1, 1, 0, { t: "dust", f: 0 });
-  // 闪烁信号引出：向下挪一层再沿 z 轴走线，避免投影模式下与火把/顶层粉重叠
   w.place(1, 0, 1, { t: "dust", f: 0 });
+  w.place(0, 0, 1, { t: "dust", f: 0 });
   w.place(1, 0, 2, { t: "dust", f: 0 });
-  w.place(1, 0, 3, { t: "lamp", f: 0 });
+  w.place(1, 0, 3, { t: "dust", f: 0 });
+  w.place(1, 0, 4, { t: "lamp", f: 0 });
   // 拉杆 -> 中继器链 -> 灯
   w.place(4, 0, 2, { t: "lever", f: 0, on: true });
   w.place(5, 0, 2, { t: "repeater", f: 1, d: 2 });
@@ -28,9 +27,9 @@ function buildDemoWorld(): World {
   w.place(8, 0, 2, { t: "repeater", f: 1, d: 4 });
   w.place(9, 0, 2, { t: "dust", f: 0 });
   w.place(10, 0, 2, { t: "lamp", f: 0 });
-  // 侦测器 -> 音符盒
+  // 侦测器（脸朝东观察空气，放置时产生一次基线脉冲）-> 背面西侧的音符盒
   w.place(4, 0, 0, { t: "observer", f: 1 });
-  w.place(6, 0, 0, { t: "note_block", f: 0 });
+  w.place(3, 0, 0, { t: "note_block", f: 0 });
   w.place(5, 0, 1, { t: "dust", f: 0 });
   w.place(6, 0, 1, { t: "dust", f: 0 });
   return w;
@@ -75,7 +74,7 @@ function HeroCanvas() {
 }
 
 const TRAITS = [
-  { icon: Grid3X3, title: "网格画布", text: "俯视网格 + 8 个图层，拖动连铺、双指缩放，残影显示下一层。" },
+  { icon: Grid3X3, title: "网格画布", text: "俯视网格 + 300 个图层，拖动连铺、双指缩放，残影显示下方各层。" },
   { icon: Zap, title: "真实 tick 模拟", text: "信号衰减、火把反相、中继器锁存、比较器运算——按红石刻逐步推演。" },
   { icon: Cpu, title: "16 种元件", text: "从红石粉到侦测器、活塞、铜灯、容器，覆盖常用生存电路需求。" },
   { icon: Save, title: "云端保存", text: "登录后电路存入云端，换设备也能继续改。" },

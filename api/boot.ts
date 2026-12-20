@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { HTTPException } from "hono/http-exception";
 import type { HttpBindings } from "@hono/node-server";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "./router";
@@ -84,6 +85,9 @@ app.all("/api/*", (c) => c.json({ error: "Not Found" }, 404));
 // this the log looks clean while the request actually failed. Response stays a
 // generic 500 (no stack leaked to the caller); the detail goes to the log only.
 app.onError((err, c) => {
+  // Hono 自带的 HTTPException（如 bodyLimit 抛的 413）保留其原始状态码，
+  // 不要被无差别吞成 500（否则客户端看到的就是误导性的服务器错误）
+  if (err instanceof HTTPException) return err.getResponse();
   log.error("unhandled request error", {
     method: c.req.method,
     path: c.req.path,
