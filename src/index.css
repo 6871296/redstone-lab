@@ -64,8 +64,8 @@
   }
 }
 
-@media (prefers-color-scheme: light) {
-  :root {
+/* 亮色主题：根元素带 .light class 时生效（由 useTheme / index.html 内联脚本设置） */
+:root.light {
     /* 亮色：米白纸面 + 红石红点睛，保持同一色温 */
     --background: 40 23% 94%;
     --foreground: 222 30% 12%;
@@ -102,7 +102,6 @@
     --sidebar-accent-foreground: 222 30% 12%;
     --sidebar-border: 220 16% 84%;
     --sidebar-ring: 349 90% 48%;
-  }
 }
 
 @layer base {
