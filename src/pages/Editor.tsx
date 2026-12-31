@@ -12,7 +12,6 @@ import type { BlockType, CircuitData, Facing } from "@contracts/types";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Slider } from "@/components/ui/slider";
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
@@ -1818,40 +1817,21 @@ export default function Editor() {
             </div>
           )}
           {tool === "select" && selCount > 0 && (
-            <div className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 rounded-sm border border-primary/50 bg-card/90 px-3 py-1.5 text-[11px] text-muted-foreground backdrop-blur sm:bottom-3">
+            <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-sm border border-primary/50 bg-card/90 px-3 py-1.5 text-[11px] text-muted-foreground backdrop-blur">
               已选 <span className="text-foreground">{selCount}</span> 个元件 · 拖动移动 · Ctrl+C/X/V 复制剪切粘贴 · Del 清空 · Esc 取消
             </div>
           )}
           {ghostOn && (
-            <div className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 rounded-sm border border-signal/50 bg-card/90 px-3 py-1.5 text-[11px] text-muted-foreground backdrop-blur sm:bottom-3">
+            <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-sm border border-signal/50 bg-card/90 px-3 py-1.5 text-[11px] text-muted-foreground backdrop-blur">
               {ghostInfo ? <span className="block text-center">{ghostInfo}</span> : null}
               {ghostInfo ? "点击放下 · Esc 取消" : "粘贴预览 · 点击或 Ctrl+V 放下 · Esc 取消"}
             </div>
           )}
-          {/* 移动端底部快捷栏；调试模式收起（控件在顶部） */}
-          {!debugMode && (
-          <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 border-t border-border bg-card/95 px-3 py-2 backdrop-blur sm:hidden">
-            <div className="flex items-center gap-1">
-              <Button size="sm" variant="default" className="h-11" onClick={() => setDebugEntryOpen(true)}>
-                <Bug className="mr-1 h-4 w-4" /> 调试
-              </Button>
-            </div>
-            <Sheet>
-              <SheetTrigger asChild>
-                <Button size="sm" variant="secondary" className="h-11">控制</Button>
-              </SheetTrigger>
-              <SheetContent side="right" className="no-scrollbar w-72 overflow-y-auto bg-card">
-                <SheetHeader><SheetTitle>模拟与图层</SheetTitle></SheetHeader>
-                <div className="mt-4">{simContent}</div>
-              </SheetContent>
-            </Sheet>
-          </div>
-          )}
         </div>
 
-        {/* 右侧控制（桌面）；调试模式收起 */}
+        {/* 右侧控制：常驻右侧，任何屏幕宽度都不收起、不折叠为底栏；仅调试模式收起（控件移到顶栏） */}
         {!debugMode && (
-          <aside className="no-scrollbar hidden w-64 shrink-0 overflow-y-auto border-l border-border bg-card p-3 md:block">
+          <aside className="no-scrollbar w-52 shrink-0 overflow-y-auto border-l border-border bg-card p-3 sm:w-64">
             {simContent}
           </aside>
         )}
