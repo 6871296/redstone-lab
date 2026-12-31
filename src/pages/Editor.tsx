@@ -35,6 +35,13 @@ const TOOL_ICONS: Record<ToolId, typeof Mouse> = {
   pan: Move,
 };
 
+/** 右侧栏宽度：拖拽左边界调整（常驻右侧不变），范围限制 + 本地持久化 */
+const SIDE_W_KEY = "redstone-lab:editor-side-width";
+const SIDE_W_MIN = 176;
+const SIDE_W_MAX = 480;
+/** 默认宽度沿用原响应式档位：窄屏 208、≥640px 256 */
+const defaultSideWidth = () => (window.innerWidth < 640 ? 208 : 256);
+
 interface HistorySub {
   key: string;
   prev: string | null; // JSON of PlacedCell
@@ -97,6 +104,52 @@ export default function Editor() {
   void cellCount;
   const [hoverInfo, setHoverInfo] = useState<string>("");
   const [dirty, setDirty] = useState(false);
+
+  // ---------- 右侧栏宽度：拖拽左边界调整（常驻右侧不变），持久化到本地 ----------
+  const [sideWidth, setSideWidth] = useState(() => {
+    try {
+      const n = Number(localStorage.getItem(SIDE_W_KEY));
+      if (Number.isFinite(n) && n > 0) return Math.min(SIDE_W_MAX, Math.max(SIDE_W_MIN, n));
+    } catch {
+      // 本地存储不可用时用默认宽度
+    }
+    return defaultSideWidth();
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(SIDE_W_KEY, String(sideWidth));
+    } catch {
+      // 忽略持久化失败
+    }
+  }, [sideWidth]);
+  const sideDragCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => sideDragCleanupRef.current?.(), []);
+  const onSideDragStart = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    sideDragCleanupRef.current?.();
+    const startX = e.clientX;
+    const startW = sideWidth;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.userSelect = "none";
+    const onMove = (ev: PointerEvent) => {
+      // 拖左边界：向左拖变宽、向右拖变窄；同时给画布区保留最小宽度
+      const maxW = Math.min(SIDE_W_MAX, Math.max(SIDE_W_MIN, window.innerWidth - 320));
+      const next = Math.min(maxW, Math.max(SIDE_W_MIN, startW + (startX - ev.clientX)));
+      setSideWidth(next);
+    };
+    const onUp = () => {
+      document.body.style.userSelect = prevUserSelect;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      sideDragCleanupRef.current = null;
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    sideDragCleanupRef.current = onUp;
+  };
 
   // ---------- 调试模式：停止模拟、收起侧栏、顶部控件、可选 tick 记录与回放 ----------
   const [debugMode, setDebugMode] = useState(false);
@@ -1829,11 +1882,20 @@ export default function Editor() {
           )}
         </div>
 
-        {/* 右侧控制：常驻右侧，任何屏幕宽度都不收起、不折叠为底栏；仅调试模式收起（控件移到顶栏） */}
+        {/* 右侧控制：常驻右侧，任何屏幕宽度都不收起、不折叠为底栏；仅调试模式收起（控件移到顶栏）。左边界可拖拽调宽 */}
         {!debugMode && (
-          <aside className="no-scrollbar w-52 shrink-0 overflow-y-auto border-l border-border bg-card p-3 sm:w-64">
-            {simContent}
-          </aside>
+          <div className="relative flex shrink-0" style={{ width: sideWidth }}>
+            {/* 左边界拖拽手柄：拖拽调宽，双击恢复默认宽度 */}
+            <div
+              className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize touch-none select-none border-l border-border transition-colors hover:bg-primary/25 active:bg-primary/40"
+              onPointerDown={onSideDragStart}
+              onDoubleClick={() => setSideWidth(defaultSideWidth())}
+              title="拖拽调整右栏宽度 · 双击恢复默认"
+            />
+            <aside className="no-scrollbar min-w-0 flex-1 overflow-y-auto bg-card p-3">
+              {simContent}
+            </aside>
+          </div>
         )}
       </div>
 
