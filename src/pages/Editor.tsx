@@ -1,2618 +1,1831 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
-import { toast } from "sonner";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate, useParams, useSearchParams, Link } from "react-router";
+import { trpc } from "@/providers/trpc";
+import { useAuth } from "@/hooks/useAuth";
+import { World, keyOf, parseKey, MAX_LAYER, type SimCell, type SimEvent } from "@/game/engine";
+import { findExample } from "@/game/examples";
+import { CELL, drawCell, drawWorld, type Camera } from "@/game/renderer";
+import { BLOCK_DEFS, CATEGORIES, FACING_NAMES, TOOLS, type ToolId } from "@/game/palette";
+import { blockIconUrl } from "@/game/icons";
+import { playNote } from "@/game/audio";
+import type { BlockType, CircuitData, Facing } from "@contracts/types";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Slider } from "@/components/ui/slider";
 import {
-  ArrowDown,
-  ArrowLeft,
-  ArrowRight,
-  ArrowUp,
-  Bug,
-  Camera,
-  CircleDot,
-  Cloud,
-  CloudOff,
-  Clock3,
-  Copy,
-  Cpu,
-  Download,
-  Eraser,
-  Eye,
-  FilePlus2,
-  FileText,
-  Grid3X3,
-  Hammer,
-  Hand,
-  History,
-  Home,
-  Lamp,
-  Layers,
-  Loader2,
-  MousePointer2,
-  Paintbrush,
-  Pause,
-  Pencil,
-  Play,
-  Redo2,
-  Save,
-  Slash,
-  Square,
-  SquareDashed,
-  StepForward,
-  Timer,
-  Trash2,
-  Undo2,
-  Upload,
-  Workflow,
-  X,
-  Zap,
+  Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+  ArrowLeft, BoxSelect, Bug, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Eraser, Globe, Layers, Loader2,
+  Mouse, Package, Pause, Pipette, Play, Redo2, Save, SkipForward, Square, Undo2, Move, Download, XIcon,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
-import { useTheme } from "@/components/ThemeProvider";
-import type { Circuit, CircuitDoc } from "@shared/circuits";
-import {
-  createEmptyDoc,
-  deserializeCircuit,
-  docFromJson,
-  serializeCircuit,
-} from "@shared/circuits";
-import {
-  TOOL_IDS,
-  createDefaultRegistry,
-  ticksToTime,
-  type InventoryItem,
-  type Signal,
-  type ToolId,
-} from "@/game/registry";
-import {
-  autoName,
-  blockName,
-  ghostSignature,
-  inBounds,
-  key,
-  parseKey,
-  validPlacement,
-} from "@/game/engine";
-import {
-  boxSize,
-  cloneBoxes,
-  emptySelection,
-  normalizeBoxes,
-  pruneSelectionToCircuit,
-  selectionCount,
-  selectionContains,
-  shiftBoxes,
-  structureFromSelection,
-} from "@/game/selection";
-import type {
-  CircuitData,
-  Clipboard,
-  DebugMode,
-  GhostBlock,
-  HistoryEntry,
-  HoverInfo,
-  Pos,
-  SelectionState,
-  SimStats,
-  ToolMode,
-} from "@/game/types";
-import { createWorld } from "@/game/world";
-import { createRenderer } from "@/game/renderer";
-import {
-  CameraControls,
-  type CameraPreset,
-  clampPitch,
-  computeFrustumSize,
-} from "@/game/camera";
-import { trpcClient } from "@/lib/trpc";
-import { exportImage, exportStructure } from "@/game/exporters";
-import { readStructureFile } from "@/game/importers";
+import { CellPropsDialog, type CellProps, type PropsPatch } from "@/components/CellPropsDialog";
+import { toast } from "sonner";
 
-const TICK_SECONDS = [4, 2, 1, 0.5, 0.2, 0.1];
-const HISTORY_LIMIT = 50;
-const LOCAL_KEY = "redstone-lab:editor-autosave";
-const STATUS_DOT: Record<Signal, string> = {
-  off: "bg-zinc-500",
-  weak: "bg-amber-400",
-  strong: "bg-red-500",
+const TOOL_ICONS: Record<ToolId, typeof Mouse> = {
+  select: BoxSelect,
+  interact: Mouse,
+  erase: Eraser,
+  picker: Pipette,
+  pan: Move,
 };
-const MODES: Array<{ id: ToolMode; name: string; icon: typeof Hammer }> = [
-  { id: "build", name: "建造", icon: Hammer },
-  { id: "wire", name: "连线", icon: Pencil },
-  { id: "select", name: "选择", icon: SquareDashed },
-];
-const MODE_HINTS: Record<ToolMode, string> = {
-  build: "左键放置方块，Shift+左键预览并自动放置支撑，右键拆除。",
-  wire: "左键点击红石类方块切换朝向/档位等状态，右键拆除。",
-  select: "左键拖拽框选（点选切换所在平面），Ctrl+左键追加；Enter 保存为结构。",
-};
-const PRESET_KEYS: Array<{ key: string; preset: CameraPreset }> = [
-  { key: "1", preset: "front" },
-  { key: "3", preset: "side" },
-  { key: "7", preset: "top" },
-];
-const GHOST_SUPPORT_Y = 32;
 
-interface LocalDraft {
-  circuitId: string | null;
-  name: string;
-  doc: CircuitDoc;
-  savedAt: number;
+interface HistorySub {
+  key: string;
+  prev: string | null; // JSON of PlacedCell
+  next: string | null;
 }
 
-type CircuitListItem = Pick<
-  Circuit,
-  "id" | "name" | "description" | "sizeX" | "sizeY" | "sizeZ" | "updatedAt"
->;
+type HistoryEntry =
+  | (HistorySub & { kind: "place" | "erase" })
+  | { kind: "batch"; entries: HistorySub[] };
 
-const TOOL_OPTIONS: Array<{ id: ToolId; name: string }> = TOOL_IDS.map((id) => ({
-  id,
-  name: blockName(id),
-}));
-
-interface EditorProps {
-  circuitId?: string;
+/** 序列化单个运行时单元格为 PlacedCell JSON（与 World.toJSON 规则一致） */
+function cellRaw(c: SimCell): string {
+  const p: Record<string, unknown> = { t: c.t, f: c.f };
+  if (c.t === "lever") p.on = c.on;
+  if (c.t === "repeater") p.d = c.d;
+  if (c.t === "comparator") p.m = c.m;
+  if (c.t === "torch" && c.wall) p.w = true;
+  if (c.t === "note_block" && c.pitch > 0) p.pitch = c.pitch;
+  if (c.t === "container" && c.n > 0) p.n = c.n;
+  if (c.t === "dust" && c.dot) p.dot = true;
+  return JSON.stringify(p);
 }
 
-export default function Editor({ circuitId: circuitIdProp }: EditorProps = {}) {
-  const params = useParams<{ id: string }>();
-  const circuitId = circuitIdProp ?? params.id ?? null;
+export default function Editor() {
+  const { id } = useParams<{ id: string }>();
+  const circuitId = id ? Number(id) : null;
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const viewportRef = useRef<HTMLDivElement | null>(null);
-  const rendererRef = useRef<ReturnType<typeof createRenderer> | null>(null);
-  const worldRef = useRef<ReturnType<typeof createWorld> | null>(null);
-  const simWorldRef = useRef<ReturnType<typeof createWorld> | null>(null);
-  const simSpeedRef = useRef(2);
-  const registryRef = useRef(createDefaultRegistry());
+  const { user, isAuthenticated } = useAuth();
+
+  // ---------- 世界与模拟 ----------
+  const worldRef = useRef<World>(new World());
+  const flashesRef = useRef<Map<string, number>>(new Map());
+  const cameraRef = useRef<Camera>({ x: 200, y: 120, zoom: 1 });
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  /** null = 放置模式（当前 brush 即为“放置工具”）；否则为选中工具 */
+  const [tool, setTool] = useState<ToolId | null>(null);
+  const [brush, setBrush] = useState<BlockType>("dust");
+  const [facing, setFacing] = useState<Facing>(2);
+  const [torchWall, setTorchWall] = useState(false);
+  const [layer, setLayer] = useState(0);
+  const [layerPage, setLayerPage] = useState(0); // 图层页码选择器的当前页（每页 10 层）
+  const [layerInput, setLayerInput] = useState("0"); // 手动输入层号的草稿
+  useEffect(() => {
+    // 切层（按钮/快捷键/页码）后：同步输入框，并确保所在页可见（每页 8 层）
+    setLayerInput(String(layer));
+    setLayerPage((p) => {
+      const want = Math.floor(layer / 8);
+      return p === want ? p : want;
+    });
+  }, [layer]);
+  const [running, setRunning] = useState(true);
+  const [speed, setSpeed] = useState(10);
+  // 这两个 state 作为重渲染触发器：setter 推进模拟/编辑时调用
+  // tickDisplay 同时用于调试顶栏的 TICK 显示（非记录模式）
+  const [tickDisplay, setTickDisplay] = useState(0);
+  const [cellCount, setCellCount] = useState(0);
+  void cellCount;
+  const [hoverInfo, setHoverInfo] = useState<string>("");
+  const [dirty, setDirty] = useState(false);
+
+  // ---------- 调试模式：停止模拟、收起侧栏、顶部控件、可选 tick 记录与回放 ----------
+  const [debugMode, setDebugMode] = useState(false);
+  const [debugEntryOpen, setDebugEntryOpen] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [viewTick, setViewTick] = useState(0); // 回放滑块当前查看的 tick
+  const simWorldRef = useRef<World | null>(null); // 暂停时的真实模拟世界（恢复用）
+  const snapsRef = useRef<Array<{ tick: number; cells: Array<[string, SimCell]> }>>([]);
+  const MAX_SNAPS = 600; // 记录上限（内存保护）
+  const [simToStatic, setSimToStatic] = useState(false); // 入口选项：模拟到第一个静态帧后暂停
+  const [frameStatic, setFrameStatic] = useState(true); // 当前帧相对上一帧是否静态（tick 0 一律静态）
+  const prevSigRef = useRef<string>(""); // 上一 tick 的运行时状态签名
+
+  // 电路元信息
+  const [name, setName] = useState("未命名电路");
+  const [desc, setDesc] = useState("");
+  const [isPublic, setIsPublic] = useState(false);
+  const [ownerId, setOwnerId] = useState<number | null>(null);
+  const isOwner = ownerId === null || (user != null && ownerId === user.id);
+  const readOnly = !isOwner;
+
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [cloneOpen, setCloneOpen] = useState(false);
+
+  // 历史（撤销/重做）
   const undoRef = useRef<HistoryEntry[]>([]);
   const redoRef = useRef<HistoryEntry[]>([]);
-  const clipboardRef = useRef<Clipboard | null>(null);
-  const selectionRef = useRef<SelectionState>(emptySelection());
-  const lastStructureRef = useRef<CircuitDoc | null>(null);
-  const hoverRef = useRef<{ x: number; z: number } | null>(null);
-  const lastEmitRef = useRef(0);
-  const autoSaveTimerRef = useRef<number | null>(null);
-  const measureRef = useRef<{ x: number; z: number } | null>(null);
-  const measureFromRef = useRef<{ x: number; z: number } | null>(null);
-  const structureDragRef = useRef<{
-    origin: { x: number; z: number };
-    doc: CircuitDoc;
-    last: { x: number; z: number };
-    moved: boolean;
-  } | null>(null);
-  const panRef = useRef<{
-    pointerId: number;
-    button: number;
-    startX: number;
-    startY: number;
-    camX: number;
-    camZ: number;
-    moved: boolean;
-  } | null>(null);
-  const orbitRef = useRef<{
-    pointerId: number;
-    startX: number;
-    startY: number;
-    theta: number;
-    phi: number;
-  } | null>(null);
-  const gesturesRef = useRef({
-    pointers: new Map<number, { x: number; y: number }>(),
-    pinchDist: 0,
-  });
-  const debugRef = useRef<{
-    mode: DebugMode;
-    breakAt: number;
-    log: string[];
-  }>({
-    mode: "off",
-    breakAt: 0,
-    log: [],
-  });
-  const cameraCtlRef = useRef<CameraControls | null>(null);
-  const inventoryRef = useRef<InventoryItem[]>([]);
-  const toolRef = useRef<ToolId>("wire");
-  const modeRef = useRef<ToolMode>("build");
-  const layerRef = useRef(0);
-  const paintRef = useRef<{
-    pointerId: number;
-    button: number;
-    layer: number;
-    visited: Set<string>;
-    moved: boolean;
-    last: { x: number; z: number } | null;
-  } | null>(null);
-  const ghostRef = useRef<GhostBlock | null>(null);
-  const ghostDyRef = useRef(0);
-  const selectDragRef = useRef<{
-    pointerId: number;
-    start: { x: number; z: number };
-    append: boolean;
-    moved: boolean;
-  } | null>(null);
+  const [undoCount, setUndoCount] = useState(0); // 历史长度镜像，用于按钮禁用态
+  const [redoCount, setRedoCount] = useState(0);
+  const [, forceRender] = useState(0);
 
-  const [booted, setBooted] = useState(false);
-  const [bootError, setBootError] = useState<string | null>(null);
-  const [tool, setTool] = useState<ToolId>("wire");
-  const [mode, setMode] = useState<ToolMode>("build");
-  const [layer, setLayer] = useState(0);
-  const [gridVisible, setGridVisible] = useState(true);
-  const [hoverInfo, setHoverInfo] = useState<HoverInfo>({
-    show: false,
-    x: 0,
-    y: 0,
-    z: 0,
-    screenX: 0,
-    screenY: 0,
-    text: "",
-  });
-  const [measureInfo, setMeasureInfo] = useState<{
-    show: boolean;
-    x: number;
-    y: number;
-    screenX: number;
-    screenY: number;
-    dist: number;
-  } | null>(null);
-  const [ghostOn, setGhostOn] = useState(false);
-  const [selectionInfo, setSelectionInfo] = useState<{
-    count: number;
-    active: boolean;
-  }>({ count: 0, active: false });
-  const [hasClipboard, setHasClipboard] = useState(false);
-  const [canUndo, setCanUndo] = useState(false);
-  const [canRedo, setCanRedo] = useState(false);
-  const [name, setName] = useState("未命名电路");
-  const [nameDraft, setNameDraft] = useState("未命名电路");
-  const [savedAt, setSavedAt] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [cloudState, setCloudState] = useState<
-    "idle" | "saving" | "saved" | "error"
-  >(circuitId ? "idle" : "error");
-  const [inventory, setInventory] = useState<InventoryItem[]>([]);
-  const [invFilter, setInvFilter] = useState("");
-  const [simRunning, setSimRunning] = useState(false);
-  const [simTick, setSimTick] = useState(0);
-  const [simSpeed, setSimSpeed] = useState(2);
-  const [simStats, setSimStats] = useState<SimStats | null>(null);
-  const [debugMode, setDebugMode] = useState(false);
-  const [debugLog, setDebugLog] = useState<string[]>([]);
-  const [breakAt, setBreakAt] = useState(0);
-  const [debugState, setDebugState] = useState<DebugMode>("off");
-  const [circuits, setCircuits] = useState<CircuitListItem[]>([]);
-  const [cloudOk, setCloudOk] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [structuresOpen, setStructuresOpen] = useState(false);
-  const [structureSearch, setStructureSearch] = useState("");
-  const { theme, setTheme } = useTheme();
-
-  const pushLog = useCallback((line: string) => {
-    const t = new Date().toLocaleTimeString("zh-CN", { hour12: false });
-    debugRef.current.log.push(`[${t}] ${line}`);
-    if (debugRef.current.log.length > 60) debugRef.current.log.shift();
-    setDebugLog([...debugRef.current.log]);
-  }, []);
-
-  const refreshInventory = useCallback(() => {
-    const world = worldRef.current;
-    if (!world) return;
-    const inv = world.inventory();
-    inventoryRef.current = inv;
-    setInventory(inv);
-  }, []);
-
-  const persistLocal = useCallback(() => {
-    const world = worldRef.current;
-    if (!world) return;
-    try {
-      const draft: LocalDraft = {
-        circuitId,
-        name: world.data.name,
-        doc: serializeCircuit(world.data, world.blocks),
-        savedAt: Date.now(),
-      };
-      localStorage.setItem(LOCAL_KEY, JSON.stringify(draft));
-      const time = new Date(draft.savedAt).toLocaleTimeString("zh-CN", {
-        hour12: false,
-      });
-      setSavedAt(time);
-    } catch {
-      // 忽略本地存储异常
-    }
-  }, [circuitId]);
-
-  const scheduleAutoSave = useCallback(() => {
-    if (autoSaveTimerRef.current !== null) {
-      window.clearTimeout(autoSaveTimerRef.current);
-    }
-    autoSaveTimerRef.current = window.setTimeout(() => {
-      autoSaveTimerRef.current = null;
-      persistLocal();
-      pushLog("自动保存完成");
-    }, 3000);
-  }, [persistLocal, pushLog]);
-
-  const docFromCircuit = useCallback(
-    (data: CircuitData, blocks: Map<string, number>): CircuitDoc => ({
-      name: data.name,
-      blocks: Array.from(blocks.entries()).map(([blockKey, id]) => {
-        const [x, y, z] = blockKey.split(",").map(Number);
-        return { x, y, z, id };
-      }),
-    }),
-    [],
+  // ---------- 数据加载 ----------
+  const circuitQuery = trpc.circuits.get.useQuery(
+    { id: circuitId! },
+    { enabled: circuitId != null, retry: false },
   );
+  const viewMutation = trpc.circuits.view.useMutation();
+  const createMutation = trpc.circuits.create.useMutation();
+  const updateMutation = trpc.circuits.update.useMutation();
 
-  const updateHistoryButtons = useCallback(() => {
-    setCanUndo(undoRef.current.length > 0);
-    setCanRedo(redoRef.current.length > 0);
+  /** 将相机对准当前世界的元件包围盒 */
+  const fitCamera = useCallback(() => {
+    const w = worldRef.current;
+    const wrap = wrapRef.current;
+    if (!wrap || w.cells.size === 0) return;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const k of w.cells.keys()) {
+      const [x, , z] = parseKey(k);
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+    }
+    const cols = maxX - minX + 1;
+    const rows = maxZ - minZ + 1;
+    const zoom = Math.max(0.5, Math.min(1.5, (wrap.clientWidth * 0.75) / (cols * CELL), (wrap.clientHeight * 0.7) / (rows * CELL)));
+    const s = CELL * zoom;
+    cameraRef.current = {
+      zoom,
+      x: wrap.clientWidth / 2 - ((minX + maxX + 1) / 2) * s,
+      y: wrap.clientHeight / 2 - ((minZ + maxZ + 1) / 2) * s,
+    };
   }, []);
 
-  const updateSelectionInfo = useCallback(() => {
-    const sel = selectionRef.current;
-    const count = selectionCount(sel);
-    setSelectionInfo({
-      count,
-      active: sel.activeBox !== null || sel.boxes.length > 0,
-    });
-  }, []);
-
-  const setGhost = useCallback((ghost: GhostBlock | null) => {
-    ghostRef.current = ghost;
-    setGhostOn(ghost !== null);
-  }, []);
-
-  const pushUndo = useCallback(
-    (entry: HistoryEntry) => {
-      undoRef.current.push(entry);
-      if (undoRef.current.length > HISTORY_LIMIT) undoRef.current.shift();
+  /** 将一份序列化电路数据载入画布，并自动取景、切到元件最多的图层 */
+  const loadIntoCanvas = useCallback(
+    (data: string) => {
+      try {
+        worldRef.current = World.fromJSON(JSON.parse(data) as CircuitData);
+      } catch {
+        worldRef.current = new World();
+        toast.error("电路数据损坏，已加载为空画布");
+      }
+      fitCamera();
+      // 自动切到元件最多的图层，打开即看到电路主体
+      const perLayer = new Map<number, number>();
+      for (const k of worldRef.current.cells.keys()) {
+        const y = parseKey(k)[1];
+        perLayer.set(y, (perLayer.get(y) ?? 0) + 1);
+      }
+      let bestLayer = 0;
+      let bestCount = -1;
+      for (const [y, n] of perLayer) {
+        if (n > bestCount) {
+          bestCount = n;
+          bestLayer = y;
+        }
+      }
+      setLayer(bestLayer);
+      setCellCount(worldRef.current.cells.size);
+      undoRef.current = [];
       redoRef.current = [];
-      updateHistoryButtons();
-      scheduleAutoSave();
+      setUndoCount(0);
+      setRedoCount(0);
     },
-    [scheduleAutoSave, updateHistoryButtons],
+    [fitCamera],
   );
 
-  const refreshGhostValidity = useCallback(() => {
-    const ghost = ghostRef.current;
-    const world = worldRef.current;
-    if (!ghost || !world) return;
-    const { ok, reason } = validPlacement(world, registryRef.current, ghost.id, {
-      x: ghost.x,
-      y: ghost.y,
-      z: ghost.z,
+  useEffect(() => {
+    const c = circuitQuery.data;
+    if (!c) return;
+    loadIntoCanvas(c.data);
+    setName(c.name);
+    setDesc(c.description ?? "");
+    setIsPublic(c.isPublic === "1");
+    setOwnerId(c.userId);
+    if (!c.isOwner) viewMutation.mutate({ id: c.id });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [circuitQuery.data?.id]);
+
+  // 内置示例电路：/editor?example=<key> 直接载入，可随意修改、另存为新电路
+  useEffect(() => {
+    if (circuitId != null) return;
+    const ex = findExample(searchParams.get("example"));
+    if (!ex) return;
+    loadIntoCanvas(ex.data);
+    setName(ex.name);
+    setDesc(ex.description);
+    setIsPublic(false);
+    setOwnerId(null);
+    setDirty(true);
+    toast.success(`已载入示例「${ex.name}」，可随意修改`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
+
+  // ---------- 绘制 ----------
+  const hoverRef = useRef<{ x: number; z: number } | null>(null);
+  const draw = useCallback(() => {
+    const canvas = canvasRef.current;
+    const wrap = wrapRef.current;
+    if (!canvas || !wrap) return;
+    const dpr = window.devicePixelRatio || 1;
+    const w = wrap.clientWidth;
+    const h = wrap.clientHeight;
+    // 像素尺寸取整后再比较，避免非整数 DPR（如 1.25）下每帧反复重分配画布
+    const pw = Math.round(w * dpr);
+    const ph = Math.round(h * dpr);
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw;
+      canvas.height = ph;
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
+    }
+    const ctx = canvas.getContext("2d")!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawWorld(ctx, worldRef.current, {
+      layer,
+      camera: cameraRef.current,
+      width: w,
+      height: h,
+      hover: hoverRef.current,
+      hoverValid:
+        tool === null && hoverRef.current
+          ? worldRef.current.canPlace(hoverRef.current.x, layer, hoverRef.current.z, {
+              t: brush,
+              f: BLOCK_DEFS[brush].directional ? facing : 0,
+              ...(brush === "torch" && torchWall ? { w: true as const } : {}),
+            })
+          : undefined,
+      flashes: flashesRef.current,
     });
-    ghost.valid = ok;
-    ghost.reason = reason;
-    rendererRef.current?.setGhost(
-      { ...ghost },
-      registryRef.current.get(ghost.id)?.preview,
-    );
-  }, []);
 
-  const ghostAllowed = useCallback((ghost: GhostBlock): boolean => {
-    return ghost.valid || ghost.id === "air";
-  }, []);
-
-  const structureOriginValid = useCallback(
-    (doc: CircuitDoc, origin: { x: number; z: number }) => {
-      const world = worldRef.current;
-      if (!world) return false;
-      for (const block of doc.blocks) {
-        const x = origin.x + block.x;
-        const z = origin.z + block.z;
-        if (
-          !inBounds(world.data, x, block.y, z) ||
-          world.getBlock(x, block.y, z) !== 0
-        ) {
-          return false;
+    // 框选叠加层：虚线矩形 + 移动时的幽灵预览
+    const sel = selRef.current;
+    if (sel) {
+      const cam = cameraRef.current;
+      const s = CELL * cam.zoom;
+      const drag = selDragRef.current;
+      const offX = drag?.mode === "move" ? drag.dx : 0;
+      const offZ = drag?.mode === "move" ? drag.dz : 0;
+      if (drag?.mode === "move" && (offX !== 0 || offZ !== 0)) {
+        ctx.save();
+        ctx.globalAlpha = 0.5;
+        for (const o of drag.origins) {
+          const c = worldRef.current.cells.get(keyOf(o.x, layer, o.z));
+          if (!c) continue;
+          ctx.save();
+          ctx.translate(cam.x + (o.x + offX) * s, cam.y + (o.z + offZ) * s);
+          drawCell(ctx, worldRef.current, c, o.x + offX, layer, o.z + offZ, s, worldRef.current.tick);
+          ctx.restore();
         }
+        ctx.restore();
       }
-      return true;
-    },
-    [],
-  );
-
-  const refreshStructureGhost = useCallback(() => {
-    const ghost = ghostRef.current;
-    if (!ghost || ghost.id !== -1) return;
-    ghost.valid = structureOriginValid(ghost.doc, { x: ghost.x, z: ghost.z });
-    ghost.reason = ghost.valid ? undefined : "与已有方块重叠或越界";
-    rendererRef.current?.setGhost({ ...ghost });
-  }, [structureOriginValid]);
-
-  const ensureSupport = useCallback(
-    (x: number, y: number, z: number, history: HistoryEntry) => {
-      const world = worldRef.current;
-      if (!world || y <= 0) return;
-      const below = world.getBlock(x, y - 1, z);
-      if (below === 0) {
-        world.setBlock(x, y - 1, z, 1);
-        history.changes.push({
-          pos: { x, y: y - 1, z },
-          from: 0,
-          to: 1,
-        });
-      }
-    },
-    [],
-  );
-
-  const mutate = useCallback(
-    (x: number, y: number, z: number, id: number) => {
-      const world = worldRef.current;
-      if (!world || simRunning) return false;
-      if (!inBounds(world.data, x, y, z)) return false;
-      if (id !== 0) {
-        const { ok, reason } = validPlacement(
-          world,
-          registryRef.current,
-          id,
-          { x, y, z },
-        );
-        if (!ok) {
-          if (reason) toast.error(reason);
-          return false;
-        }
-      }
-      const history: HistoryEntry = { changes: [] };
-      const from = world.getBlock(x, y, z);
-      if (!world.setBlock(x, y, z, id)) return false;
-      history.changes.push({ pos: { x, y, z }, from, to: id });
-      ensureSupport(x, y, z, history);
-      pushUndo(history);
-      refreshInventory();
-      if (selectionRef.current.boxes.length > 0) {
-        selectionRef.current = pruneSelectionToCircuit(
-          selectionRef.current,
-          world,
-        );
-        rendererRef.current?.setSelection(selectionRef.current);
-        updateSelectionInfo();
-      }
-      refreshGhostValidity();
-      return true;
-    },
-    [
-      simRunning,
-      ensureSupport,
-      pushUndo,
-      refreshInventory,
-      refreshGhostValidity,
-      updateSelectionInfo,
-    ],
-  );
-
-  const mutateLine = useCallback(
-    (
-      from: { x: number; z: number },
-      to: { x: number; z: number },
-      layerY: number,
-      id: number,
-    ) => {
-      const world = worldRef.current;
-      if (!world || simRunning) return;
-      const points: Array<{ x: number; z: number }> = [];
-      const dx = Math.abs(to.x - from.x);
-      const dz = Math.abs(to.z - from.z);
-      const sx = from.x < to.x ? 1 : -1;
-      const sz = from.z < to.z ? 1 : -1;
-      let x = from.x;
-      let z = from.z;
-      let err = dx - dz;
-      while (true) {
-        points.push({ x, z });
-        if (x === to.x && z === to.z) break;
-        const e2 = err * 2;
-        if (e2 > -dz) {
-          err -= dz;
-          x += sx;
-        }
-        if (e2 < dx) {
-          err += dx;
-          z += sz;
-        }
-      }
-      const history: HistoryEntry = { changes: [] };
-      let changed = 0;
-      let blocked: string | null = null;
-      for (const point of points) {
-        if (!inBounds(world.data, point.x, layerY, point.z)) continue;
-        if (id !== 0) {
-          const { ok, reason } = validPlacement(
-            world,
-            registryRef.current,
-            id,
-            { x: point.x, y: layerY, z: point.z },
-          );
-          if (!ok) {
-            blocked = blocked ?? reason ?? "无法放置";
-            continue;
-          }
-        }
-        const prev = world.getBlock(point.x, layerY, point.z);
-        if (prev === id) continue;
-        if (!world.setBlock(point.x, layerY, point.z, id)) continue;
-        history.changes.push({
-          pos: { x: point.x, y: layerY, z: point.z },
-          from: prev,
-          to: id,
-        });
-        ensureSupport(point.x, layerY, point.z, history);
-        changed += 1;
-      }
-      if (changed > 0) {
-        pushUndo(history);
-        refreshInventory();
-        refreshGhostValidity();
-      }
-      if (blocked && id !== 0) toast.error(blocked);
-    },
-    [
-      simRunning,
-      ensureSupport,
-      pushUndo,
-      refreshInventory,
-      refreshGhostValidity,
-    ],
-  );
-
-  const performUndo = useCallback(() => {
-    const world = worldRef.current;
-    const entry = undoRef.current.pop();
-    if (!world || !entry || simRunning) {
-      if (entry) undoRef.current.push(entry);
-      return;
+      const px = cam.x + (sel.x0 + offX) * s;
+      const pz = cam.y + (sel.z0 + offZ) * s;
+      const sw = (sel.x1 - sel.x0 + 1) * s;
+      const sh = (sel.z1 - sel.z0 + 1) * s;
+      ctx.fillStyle = "rgba(255,24,65,0.08)";
+      ctx.fillRect(px, pz, sw, sh);
+      ctx.strokeStyle = "rgba(255,24,65,0.9)";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 4]);
+      ctx.strokeRect(px + 0.5, pz + 0.5, sw - 1, sh - 1);
+      ctx.setLineDash([]);
     }
-    const reverse: HistoryEntry = { changes: [] };
-    for (let i = entry.changes.length - 1; i >= 0; i -= 1) {
-      const change = entry.changes[i];
-      const current = world.getBlock(change.pos.x, change.pos.y, change.pos.z);
-      world.setBlock(change.pos.x, change.pos.y, change.pos.z, change.from);
-      reverse.changes.push({
-        pos: change.pos,
-        from: current,
-        to: change.from,
-      });
+
+    // 鼠标工具拖动单个元件的幽灵 + 来源格高亮
+    const cd = cellDragRef.current;
+    const dg = dragGhostRef.current;
+    if (cd && dg) {
+      const cam = cameraRef.current;
+      const s = CELL * cam.zoom;
+      // 来源格标记
+      const sx = cam.x + cd.x * s;
+      const sz = cam.y + cd.z * s;
+      ctx.strokeStyle = "rgba(255,24,65,0.6)";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(sx + 0.5, sz + 0.5, s - 1, s - 1);
+      ctx.setLineDash([]);
+      // 目标格幽灵
+      const g = { power: 0, strong: 0, lit: false, on: false, output: 0, d: 1, m: "compare", wall: false, pulseUntil: 0, pressedUntil: 0, pitch: 0, dot: false, observed: "", pending: null, ...JSON.parse(cd.raw) } as SimCell;
+      ctx.save();
+      ctx.globalAlpha = 0.6;
+      ctx.translate(cam.x + dg.x * s, cam.y + dg.z * s);
+      drawCell(ctx, worldRef.current, g, dg.x, layer, dg.z, s, worldRef.current.tick);
+      ctx.restore();
     }
-    redoRef.current.push(reverse);
-    if (redoRef.current.length > HISTORY_LIMIT) redoRef.current.shift();
-    updateHistoryButtons();
-    refreshInventory();
-    if (selectionRef.current.boxes.length > 0) {
-      selectionRef.current = pruneSelectionToCircuit(
-        selectionRef.current,
-        world,
-      );
-      rendererRef.current?.setSelection(selectionRef.current);
-      updateSelectionInfo();
+
+    // 粘贴幽灵：跟随光标的半透明预览 + 虚线包围框
+    const gAnchor = ghostAnchorRef.current;
+    const gItems = clipboardRef.current;
+    if (gAnchor && gItems && gItems.length > 0) {
+      const cam = cameraRef.current;
+      const s = CELL * cam.zoom;
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      let minDx = Infinity, minDz = Infinity, maxDx = -Infinity, maxDz = -Infinity;
+      for (const it of gItems) {
+        minDx = Math.min(minDx, it.dx);
+        minDz = Math.min(minDz, it.dz);
+        maxDx = Math.max(maxDx, it.dx);
+        maxDz = Math.max(maxDz, it.dz);
+        // 补齐运行时字段，避免渲染未定义状态（如红石粉功率数字）
+        const g = { power: 0, strong: 0, lit: false, on: false, output: 0, d: 1, m: "compare", wall: false, pulseUntil: 0, pressedUntil: 0, pitch: 0, dot: false, observed: "", pending: null, ...JSON.parse(it.raw) } as SimCell;
+        ctx.save();
+        ctx.translate(cam.x + (gAnchor.x + it.dx) * s, cam.y + (gAnchor.z + it.dz) * s);
+        drawCell(ctx, worldRef.current, g, gAnchor.x + it.dx, layer, gAnchor.z + it.dz, s, worldRef.current.tick);
+        ctx.restore();
+      }
+      ctx.restore();
+      const px = cam.x + (gAnchor.x + minDx) * s;
+      const pz = cam.y + (gAnchor.z + minDz) * s;
+      const sw = (maxDx - minDx + 1) * s;
+      const sh = (maxDz - minDz + 1) * s;
+      ctx.strokeStyle = "rgba(34,211,238,0.9)";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 4]);
+      ctx.strokeRect(px + 0.5, pz + 0.5, sw - 1, sh - 1);
+      ctx.setLineDash([]);
     }
-    refreshGhostValidity();
-    scheduleAutoSave();
-  }, [
-    simRunning,
-    updateHistoryButtons,
-    refreshInventory,
-    refreshGhostValidity,
-    scheduleAutoSave,
-    updateSelectionInfo,
-  ]);
-
-  const performRedo = useCallback(() => {
-    const world = worldRef.current;
-    const entry = redoRef.current.pop();
-    if (!world || !entry || simRunning) {
-      if (entry) redoRef.current.push(entry);
-      return;
-    }
-    const apply: HistoryEntry = { changes: [] };
-    for (let i = entry.changes.length - 1; i >= 0; i -= 1) {
-      const change = entry.changes[i];
-      const current = world.getBlock(change.pos.x, change.pos.y, change.pos.z);
-      world.setBlock(change.pos.x, change.pos.y, change.pos.z, change.to);
-      apply.changes.push({ pos: change.pos, from: current, to: change.to });
-    }
-    undoRef.current.push(apply);
-    if (undoRef.current.length > HISTORY_LIMIT) undoRef.current.shift();
-    updateHistoryButtons();
-    refreshInventory();
-    if (selectionRef.current.boxes.length > 0) {
-      selectionRef.current = pruneSelectionToCircuit(
-        selectionRef.current,
-        world,
-      );
-      rendererRef.current?.setSelection(selectionRef.current);
-      updateSelectionInfo();
-    }
-    refreshGhostValidity();
-    scheduleAutoSave();
-  }, [
-    simRunning,
-    updateHistoryButtons,
-    refreshInventory,
-    refreshGhostValidity,
-    scheduleAutoSave,
-    updateSelectionInfo,
-  ]);
-
-  const clearSelection = useCallback(() => {
-    selectionRef.current = emptySelection();
-    rendererRef.current?.setSelection(selectionRef.current);
-    updateSelectionInfo();
-  }, [updateSelectionInfo]);
-
-  const selectAll = useCallback(() => {
-    const world = worldRef.current;
-    if (!world) return;
-    const box = {
-      x1: 0,
-      y1: 0,
-      z1: 0,
-      x2: world.data.sizeX - 1,
-      y2: world.data.sizeY - 1,
-      z2: world.data.sizeZ - 1,
-    };
-    selectionRef.current = {
-      boxes: [box],
-      activeBox: null,
-      layer: layerRef.current,
-    };
-    rendererRef.current?.setSelection(selectionRef.current);
-    updateSelectionInfo();
-    pushLog(`全选 ${selectionCount(selectionRef.current)} 格`);
-  }, [pushLog, updateSelectionInfo]);
-
-  const deleteSelection = useCallback(() => {
-    const world = worldRef.current;
-    const sel = selectionRef.current;
-    if (!world || sel.boxes.length === 0 || simRunning) return;
-    const history: HistoryEntry = { changes: [] };
-    let removed = 0;
-    for (const box of sel.boxes) {
-      for (let y = box.y1; y <= box.y2; y += 1) {
-        for (let z = box.z1; z <= box.z2; z += 1) {
-          for (let x = box.x1; x <= box.x2; x += 1) {
-            const id = world.getBlock(x, y, z);
-            if (id === 0) continue;
-            world.setBlock(x, y, z, 0);
-            history.changes.push({ pos: { x, y, z }, from: id, to: 0 });
-            removed += 1;
-          }
-        }
-      }
-    }
-    if (removed > 0) {
-      pushUndo(history);
-      refreshInventory();
-      pushLog(`删除选区 ${removed} 个方块`);
-    }
-    clearSelection();
-  }, [
-    simRunning,
-    pushUndo,
-    refreshInventory,
-    pushLog,
-    clearSelection,
-  ]);
-
-  const copySelection = useCallback(
-    (cut: boolean) => {
-      const world = worldRef.current;
-      const sel = selectionRef.current;
-      if (!world || sel.boxes.length === 0) return;
-      const size = boxSize(sel.boxes);
-      if (size.x * size.y * size.z > 200_000) {
-        toast.error("选区过大，无法复制");
-        return;
-      }
-      clipboardRef.current = {
-        boxes: cloneBoxes(sel.boxes),
-        blocks: new Map(),
-      };
-      const clip = clipboardRef.current;
-      let count = 0;
-      for (const box of clip.boxes) {
-        for (let y = box.y1; y <= box.y2; y += 1) {
-          for (let z = box.z1; z <= box.z2; z += 1) {
-            for (let x = box.x1; x <= box.x2; x += 1) {
-              const id = world.getBlock(x, y, z);
-              if (id === 0) continue;
-              clip.blocks.set(
-                key(x - box.x1, y - box.y1, z - box.z1),
-                id,
-              );
-              count += 1;
-            }
-          }
-        }
-      }
-      if (count === 0) {
-        clipboardRef.current = null;
-        setHasClipboard(false);
-        toast.info("选区内没有方块");
-        return;
-      }
-      setHasClipboard(true);
-      pushLog(`${cut ? "剪切" : "复制"} ${count} 个方块`);
-      if (cut) deleteSelection();
-    },
-    [pushLog, deleteSelection],
-  );
-
-  const pasteClipboard = useCallback(
-    (anchor: Pos) => {
-      const world = worldRef.current;
-      const clip = clipboardRef.current;
-      if (!world || !clip || simRunning) return;
-      const first = clip.boxes[0];
-      const dx = anchor.x - first.x1;
-      const dy = anchor.y - first.y1;
-      const dz = anchor.z - first.z1;
-      const history: HistoryEntry = { changes: [] };
-      let placed = 0;
-      for (const box of clip.boxes) {
-        for (const [blockKey, id] of clip.blocks) {
-          const [rx, ry, rz] = parseKey(blockKey);
-          const x = box.x1 + rx + dx;
-          const y = box.y1 + ry + dy;
-          const z = box.z1 + rz + dz;
-          if (!inBounds(world.data, x, y, z)) continue;
-          const { ok } = validPlacement(world, registryRef.current, id, {
-            x,
-            y,
-            z,
-          });
-          if (!ok) continue;
-          const prev = world.getBlock(x, y, z);
-          if (prev === id) continue;
-          world.setBlock(x, y, z, id);
-          history.changes.push({ pos: { x, y, z }, from: prev, to: id });
-          ensureSupport(x, y, z, history);
-          placed += 1;
-        }
-      }
-      if (placed > 0) {
-        pushUndo(history);
-        refreshInventory();
-        pushLog(`粘贴 ${placed} 个方块`);
-      } else {
-        toast.info("剪贴板内容无法粘贴到当前位置");
-      }
-    },
-    [
-      simRunning,
-      ensureSupport,
-      pushUndo,
-      refreshInventory,
-      pushLog,
-    ],
-  );
-
-  const saveStructure = useCallback(() => {
-    const world = worldRef.current;
-    const sel = selectionRef.current;
-    if (!world || sel.boxes.length === 0) return;
-    const doc = structureFromSelection(world, sel);
-    if (!doc) {
-      toast.info("选区内没有方块可保存");
-      return;
-    }
-    lastStructureRef.current = doc;
-    rendererRef.current?.previewStructure(doc);
-    setStructuresOpen(true);
-    pushLog(`结构预览：${doc.name}（${doc.blocks.length} 方块）`);
-  }, [pushLog]);
-
-  const placeStructure = useCallback(
-    (doc: CircuitDoc, origin: { x: number; z: number }) => {
-      const world = worldRef.current;
-      if (!world || simRunning) return false;
-      const blocks = [...doc.blocks].sort((a, b) => a.y - b.y);
-      const history: HistoryEntry = { changes: [] };
-      let placed = 0;
-      for (const block of blocks) {
-        const x = origin.x + block.x;
-        const y = block.y;
-        const z = origin.z + block.z;
-        if (!inBounds(world.data, x, y, z)) continue;
-        if (world.getBlock(x, y, z) !== 0) continue;
-        const { ok } = validPlacement(world, registryRef.current, block.id, {
-          x,
-          y,
-          z,
-        });
-        if (!ok) continue;
-        world.setBlock(x, y, z, block.id);
-        history.changes.push({ pos: { x, y, z }, from: 0, to: block.id });
-        placed += 1;
-      }
-      if (placed === 0) {
-        toast.error("无法在此放置：目标区域被占用或越界");
-        return false;
-      }
-      pushUndo(history);
-      refreshInventory();
-      pushLog(`放置结构 ${doc.name}（${placed} 方块）`);
-      return true;
-    },
-    [
-      simRunning,
-      pushUndo,
-      refreshInventory,
-      pushLog,
-    ],
-  );
-
-  const placeLine = useCallback(
-    (from: { x: number; z: number }, to: { x: number; z: number }) => {
-      const world = worldRef.current;
-      if (!world || simRunning) return;
-      const points: Array<{ x: number; z: number }> = [];
-      const dx = Math.abs(to.x - from.x);
-      const dz = Math.abs(to.z - from.z);
-      const sx = from.x < to.x ? 1 : -1;
-      const sz = from.z < to.z ? 1 : -1;
-      let x = from.x;
-      let z = from.z;
-      let err = dx - dz;
-      while (true) {
-        points.push({ x, z });
-        if (x === to.x && z === to.z) break;
-        const e2 = err * 2;
-        if (e2 > -dz) {
-          err -= dz;
-          x += sx;
-        }
-        if (e2 < dx) {
-          err += dx;
-          z += sz;
-        }
-      }
-      const history: HistoryEntry = { changes: [] };
-      let changed = 0;
-      for (const point of points) {
-        if (!inBounds(world.data, point.x, 0, point.z)) continue;
-        const prev = world.getBlock(point.x, 0, point.z);
-        if (prev === 2) continue;
-        if (!world.setBlock(point.x, 0, point.z, 2)) continue;
-        history.changes.push({
-          pos: { x: point.x, y: 0, z: point.z },
-          from: prev,
-          to: 2,
-        });
-        changed += 1;
-      }
-      if (changed > 0) {
-        pushUndo(history);
-        refreshInventory();
-        pushLog(`连线 ${changed} 格`);
-      }
-    },
-    [simRunning, pushUndo, refreshInventory, pushLog],
-  );
-
-  const pickBlock = useCallback((x: number, y: number, z: number) => {
-    const world = worldRef.current;
-    if (!world) return;
-    const id = world.getBlock(x, y, z);
-    if (id === 0) return;
-    toolRef.current = id as ToolId;
-    setTool(id as ToolId);
-    modeRef.current = "build";
-    setMode("build");
-    pushLog(`选取方块：${blockName(id)}`);
-  }, [pushLog]);
-
-  const cycleBlock = useCallback(
-    (x: number, y: number, z: number) => {
-      const world = worldRef.current;
-      if (!world || simRunning) return;
-      const id = world.getBlock(x, y, z);
-      if (id === 0) return;
-      const cycled = world.cycle(x, y, z);
-      if (cycled === null) {
-        const def = registryRef.current.get(id);
-        if (def?.rotatable) toast.info("该方块无其他状态");
-        return;
-      }
-      if (cycled !== id) {
-        const history: HistoryEntry = {
-          changes: [{ pos: { x, y, z }, from: id, to: cycled }],
-        };
-        pushUndo(history);
-      }
-      const def = registryRef.current.get(cycled);
-      pushLog(
-        `调整 ${blockName(cycled)} → ${def?.describeState(cycled) ?? ""}`,
-      );
-    },
-    [simRunning, pushUndo, pushLog],
-  );
-
-  const stopSim = useCallback(
-    (silent = false) => {
-      const world = worldRef.current;
-      const sim = simWorldRef.current;
-      if (!world || !sim) return;
-      if (simRunning) {
-        world.restore(cloneBlocks(sim.blocks));
-        refreshInventory();
-        if (selectionRef.current.boxes.length > 0) {
-          selectionRef.current = pruneSelectionToCircuit(
-            selectionRef.current,
-            world,
-          );
-          rendererRef.current?.setSelection(selectionRef.current);
-          updateSelectionInfo();
-        }
-        refreshGhostValidity();
-      }
-      setSimRunning(false);
-      setSimStats(null);
-      debugRef.current.mode = "off";
-      setDebugState("off");
-      if (!silent) pushLog("仿真结束，电路已还原");
-    },
-    [
-      simRunning,
-      refreshInventory,
-      refreshGhostValidity,
-      pushLog,
-      updateSelectionInfo,
-    ],
-  );
-
-  const startSim = useCallback(
-    (modeOpt: "run" | "breakpoint" | "step") => {
-      const world = worldRef.current;
-      if (!world) return;
-      if (world.blocks.size === 0) {
-        toast.info("画布为空，无法运行仿真");
-        return;
-      }
-      if (!simRunning) {
-        const snapshot = cloneBlocks(world.blocks);
-        simWorldRef.current = {
-          data: world.data,
-          blocks: snapshot,
-          dirty: new Set(world.dirty),
-          inventory: world.inventory,
-          getBlock: world.getBlock,
-          setBlock: world.setBlock,
-          setBlocks: world.setBlocks,
-          fill: world.fill,
-          restore: world.restore,
-          cycle: world.cycle,
-        };
-        setSimRunning(true);
-        setSimTick(0);
-      }
-      if (modeOpt === "step") {
-        debugRef.current.mode = "step";
-        setDebugState("step");
-      } else if (modeOpt === "breakpoint") {
-        debugRef.current.mode = "breakpoint";
-        debugRef.current.breakAt = Math.max(0, breakAt);
-        setDebugState("breakpoint");
-      } else {
-        debugRef.current.mode = "off";
-        setDebugState("off");
-      }
-      pushLog(
-        modeOpt === "run"
-          ? "开始仿真"
-          : modeOpt === "step"
-            ? "单步调试"
-            : `断点调试 @ ${Math.max(0, breakAt)} tick`,
-      );
-    },
-    [simRunning, breakAt, pushLog],
-  );
-
-  const stepOnce = useCallback(() => {
-    if (!simRunning) {
-      startSim("step");
-      return;
-    }
-    debugRef.current.mode = "step";
-    setDebugState("step");
-  }, [simRunning, startSim]);
-
-  const resumeDebug = useCallback(() => {
-    if (!simRunning) return;
-    debugRef.current.mode = "off";
-    setDebugState("off");
-  }, [simRunning]);
-
-  useEffect(() => {
-    simSpeedRef.current = simSpeed;
-  }, [simSpeed]);
-
-  useEffect(() => {
-    toolRef.current = tool;
-  }, [tool]);
-
-  useEffect(() => {
-    modeRef.current = mode;
-  }, [mode]);
-
-  useEffect(() => {
-    layerRef.current = layer;
   }, [layer]);
 
-  const switchMode = useCallback(
-    (next: ToolMode) => {
-      if (modeRef.current === next) return;
-      modeRef.current = next;
-      setMode(next);
-      clearSelection();
-      paintRef.current = null;
-      structureDragRef.current = null;
-      setGhost(null);
-      ghostDyRef.current = 0;
-      rendererRef.current?.setGhost(null);
-    },
-    [clearSelection, setGhost],
-  );
-
   useEffect(() => {
-    const canvas = canvasRef.current;
-    const viewport = viewportRef.current;
-    if (!canvas || !viewport) return;
-    let cancelled = false;
-    let cleanup: (() => void) | null = null;
-    let unmounted = false;
-
-    const boot = async () => {
-      try {
-        setBootError(null);
-        const renderer = createRenderer(canvas);
-        if (cancelled) {
-          renderer.dispose();
-          return;
-        }
-        rendererRef.current = renderer;
-        renderer.setGridVisible(gridVisible);
-
-        let data: CircuitData = {
-          name: "未命名电路",
-          sizeX: 96,
-          sizeY: 32,
-          sizeZ: 96,
-        };
-        let doc: CircuitDoc | null = null;
-        let loadedFromCloud = false;
-
-        if (circuitId) {
-          try {
-            const item = await trpcClient.circuits.get.query({ id: circuitId });
-            if (cancelled) return;
-            if (item) {
-              data = {
-                name: item.name,
-                sizeX: item.sizeX,
-                sizeY: item.sizeY,
-                sizeZ: item.sizeZ,
-              };
-              try {
-                doc = deserializeCircuit(item.data);
-                data.name = doc.name || item.name;
-                loadedFromCloud = true;
-                setCloudState("saved");
-              } catch {
-                doc = null;
-                toast.error("云端数据损坏，已使用空画布");
-              }
-            } else {
-              toast.error("未找到该电路，已创建本地草稿");
-            }
-          } catch {
-            if (!cancelled) {
-              toast.warning("云端不可用，已切换为本地模式");
-              setCloudState("error");
-            }
-          }
-        }
-
-        if (!loadedFromCloud) {
-          try {
-            const raw = localStorage.getItem(LOCAL_KEY);
-            if (raw) {
-              const draft = JSON.parse(raw) as LocalDraft;
-              const sameCircuit =
-                (draft.circuitId ?? null) === (circuitId ?? null);
-              if (sameCircuit && draft.doc) {
-                const localDoc = docFromJson(draft.doc);
-                if (localDoc) {
-                  doc = localDoc;
-                  data.name = draft.name || localDoc.name || data.name;
-                }
-              }
-            }
-          } catch {
-            // 忽略损坏的本地草稿
-          }
-        }
-
-        const world = createWorld(data);
-        worldRef.current = world;
-        if (doc) {
-          try {
-            world.loadDoc(doc);
-          } catch {
-            toast.error("加载电路数据失败，已使用空画布");
-          }
-        }
-        setName(data.name);
-        setNameDraft(data.name);
-
-        renderer.buildWorld(
-          world.blocks,
-          (x, y, z) => registryRef.current.get(x)?.preview,
-        );
-        renderer.focusWorld(data);
-
-        const camera = new CameraControls(
-          { sizeX: data.sizeX, sizeY: data.sizeY, sizeZ: data.sizeZ },
-          renderer.camera,
-        );
-        cameraCtlRef.current = camera;
-        const updateFrustum = () => {
-          const rect = viewport.getBoundingClientRect();
-          const size = computeFrustumSize(rect.width || 1, rect.height || 1);
-          camera.setFrustumSize(size);
-        };
-        updateFrustum();
-        const resizeObserver = new ResizeObserver(() => {
-          const rect = viewport.getBoundingClientRect();
-          renderer.resize(rect.width, rect.height);
-          updateFrustum();
-        });
-        resizeObserver.observe(viewport);
-
-        const inv = world.inventory();
-        inventoryRef.current = inv;
-        setInventory(inv);
-
-        const renderLoop = () => {
-          renderer.render();
-        };
-        renderer.engine.runRenderLoop(renderLoop);
-
-        const emitHover = (info: HoverInfo) => setHoverInfo(info);
-        const emitMeasure = (
-          info: {
-            show: boolean;
-            x: number;
-            y: number;
-            screenX: number;
-            screenY: number;
-            dist: number;
-          } | null,
-        ) => setMeasureInfo(info);
-
-        const hoverFromEvent = (e: PointerEvent | MouseEvent) => {
-          const rect = canvas.getBoundingClientRect();
-          const px = e.clientX - rect.left;
-          const py = e.clientY - rect.top;
-          const hit = renderer.pickGround(px, py, layerRef.current);
-          if (!hit) {
-            hoverRef.current = null;
-            emitHover({
-              show: false,
-              x: 0,
-              y: 0,
-              z: 0,
-              screenX: 0,
-              screenY: 0,
-              text: "",
-            });
-            return null;
-          }
-          hoverRef.current = { x: hit.x, z: hit.z };
-          return { ...hit, px, py };
-        };
-
-        const describeHover = (x: number, z: number) => {
-          const worldNow = worldRef.current;
-          if (!worldNow) return "";
-          const y = layerRef.current;
-          const id = worldNow.getBlock(x, y, z);
-          const coord = `(${x}, ${y}, ${z})`;
-          if (id === 0) return `空气 ${coord}`;
-          const def = registryRef.current.get(id);
-          const extra = def?.describeState?.(id);
-          return `${blockName(id)}${extra ? `（${extra}）` : ""} ${coord}`;
-        };
-
-        const updateGhostAt = (x: number, z: number) => {
-          const worldNow = worldRef.current;
-          if (!worldNow) return;
-          if (modeRef.current !== "build") return;
-          const toolNow = toolRef.current;
-          if (toolNow === -1) {
-            const docLast = lastStructureRef.current;
-            if (!docLast) {
-              setGhost(null);
-              renderer.setGhost(null);
-              return;
-            }
-            const ghost: GhostBlock = {
-              id: -1,
-              x,
-              y: 0,
-              z,
-              valid: structureOriginValid(docLast, { x, z }),
-              doc: docLast,
-            };
-            ghost.reason = ghost.valid ? undefined : "与已有方块重叠或越界";
-            setGhost(ghost);
-            renderer.setGhost(ghost);
-            return;
-          }
-          if (toolNow === 0) {
-            const ghost: GhostBlock = {
-              id: 0,
-              x,
-              y: layerRef.current,
-              z,
-              valid: true,
-            };
-            setGhost(ghost);
-            renderer.setGhost(
-              ghost,
-              registryRef.current.get(0)?.preview,
-            );
-            return;
-          }
-          const { ok, reason } = validPlacement(
-            worldNow,
-            registryRef.current,
-            toolNow,
-            { x, y: layerRef.current, z },
-          );
-          const ghost: GhostBlock = {
-            id: toolNow,
-            x,
-            y: layerRef.current,
-            z,
-            valid: ok,
-            reason,
-          };
-          setGhost(ghost);
-          renderer.setGhost(
-            ghost,
-            registryRef.current.get(toolNow)?.preview,
-          );
-        };
-
-        const handlePointerDown = (e: PointerEvent) => {
-          if (e.pointerType === "touch") {
-            gesturesRef.current.pointers.set(e.pointerId, {
-              x: e.clientX,
-              y: e.clientY,
-            });
-            if (gesturesRef.current.pointers.size === 2) {
-              const pts = [...gesturesRef.current.pointers.values()];
-              gesturesRef.current.pinchDist = Math.hypot(
-                pts[0].x - pts[1].x,
-                pts[0].y - pts[1].y,
-              );
-            }
-            return;
-          }
-          canvas.setPointerCapture(e.pointerId);
-          const hit = hoverFromEvent(e);
-          if (e.button === 1 || toolRef.current === ("pan" as ToolId)) {
-            panRef.current = {
-              pointerId: e.pointerId,
-              button: e.button,
-              startX: e.clientX,
-              startY: e.clientY,
-              camX: camera.target.x,
-              camZ: camera.target.z,
-              moved: false,
-            };
-            return;
-          }
-          if (e.button === 2) {
-            orbitRef.current = {
-              pointerId: e.pointerId,
-              startX: e.clientX,
-              startY: e.clientY,
-              theta: Math.atan2(
-                renderer.camera.position.x - camera.target.x,
-                renderer.camera.position.z - camera.target.z,
-              ),
-              phi: Math.acos(
-                (renderer.camera.position.y - camera.target.y) /
-                  Math.max(
-                    1,
-                    Math.hypot(
-                      renderer.camera.position.x - camera.target.x,
-                      renderer.camera.position.y - camera.target.y,
-                      renderer.camera.position.z - camera.target.z,
-                    ),
-                  ),
-              ),
-            };
-            return;
-          }
-          if (e.button !== 0 || !hit) return;
-          const modeNow = modeRef.current;
-          const toolNow = toolRef.current;
-          if (modeNow === "build") {
-            if (toolNow === -1) {
-              const docLast = lastStructureRef.current;
-              if (!docLast) return;
-              structureDragRef.current = {
-                origin: { x: hit.x, z: hit.z },
-                doc: docLast,
-                last: { x: hit.x, z: hit.z },
-                moved: false,
-              };
-              return;
-            }
-            if (e.shiftKey && toolNow !== 0) {
-              const supportY = GHOST_SUPPORT_Y;
-              mutate(hit.x, supportY, hit.z, toolNow);
-              return;
-            }
-            const id = toolNow === 0 ? 0 : toolNow;
-            mutate(hit.x, layerRef.current, hit.z, id);
-            paintRef.current = {
-              pointerId: e.pointerId,
-              button: e.button,
-              layer: layerRef.current,
-              visited: new Set([key(hit.x, hit.z, 0)]),
-              moved: false,
-              last: { x: hit.x, z: hit.z },
-            };
-            return;
-          }
-          if (modeNow === "wire") {
-            if (toolNow === 0) {
-              mutate(hit.x, layerRef.current, hit.z, 0);
-              return;
-            }
-            cycleBlock(hit.x, layerRef.current, hit.z);
-            return;
-          }
-          if (modeNow === "select") {
-            selectDragRef.current = {
-              pointerId: e.pointerId,
-              start: { x: hit.x, z: hit.z },
-              append: e.ctrlKey || e.metaKey,
-              moved: false,
-            };
-          }
-        };
-
-        const handlePointerMove = (e: PointerEvent) => {
-          if (e.pointerType === "touch") {
-            const pointers = gesturesRef.current.pointers;
-            if (pointers.has(e.pointerId)) {
-              pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-              if (pointers.size === 2) {
-                const pts = [...pointers.values()];
-                const dist = Math.hypot(
-                  pts[0].x - pts[1].x,
-                  pts[0].y - pts[1].y,
-                );
-                if (gesturesRef.current.pinchDist > 0) {
-                  const scale = gesturesRef.current.pinchDist / dist;
-                  camera.zoomBy(scale);
-                }
-                gesturesRef.current.pinchDist = dist;
-              }
-            }
-            return;
-          }
-          const hit = hoverFromEvent(e);
-          if (panRef.current && panRef.current.pointerId === e.pointerId) {
-            const dx = e.clientX - panRef.current.startX;
-            const dy = e.clientY - panRef.current.startY;
-            if (Math.abs(dx) + Math.abs(dy) > 2) panRef.current.moved = true;
-            const scale = camera.frustumSize / 600;
-            camera.setTarget(
-              panRef.current.camX - dx * scale,
-              panRef.current.camZ - dy * scale,
-            );
-            return;
-          }
-          if (orbitRef.current && orbitRef.current.pointerId === e.pointerId) {
-            const dx = e.clientX - orbitRef.current.startX;
-            const dy = e.clientY - orbitRef.current.startY;
-            const theta = orbitRef.current.theta - dx * 0.006;
-            const phi = clampPitch(orbitRef.current.phi - dy * 0.006);
-            camera.setOrbit(theta, phi);
-            return;
-          }
-          if (!hit) return;
-          const now = performance.now();
-          if (now - lastEmitRef.current > 50) {
-            lastEmitRef.current = now;
-            const rect = canvas.getBoundingClientRect();
-            emitHover({
-              show: true,
-              x: hit.x,
-              y: layerRef.current,
-              z: hit.z,
-              screenX: e.clientX - rect.left,
-              screenY: e.clientY - rect.top,
-              text: describeHover(hit.x, hit.z),
-            });
-            if (measureFromRef.current) {
-              const dist =
-                Math.abs(hit.x - measureFromRef.current.x) +
-                Math.abs(hit.z - measureFromRef.current.z);
-              emitMeasure({
-                show: true,
-                x: hit.x,
-                y: layerRef.current,
-                screenX: e.clientX - rect.left,
-                screenY: e.clientY - rect.top,
-                dist,
-              });
-            }
-          }
-          if (modeRef.current === "build") {
-            updateGhostAt(hit.x, hit.z);
-            const paint = paintRef.current;
-            if (paint && paint.pointerId === e.pointerId) {
-              const id = paint.button === 2 ? 0 : toolRef.current;
-              const targetId = id === -1 ? 0 : id;
-              const cur = { x: hit.x, z: hit.z };
-              if (paint.last && (paint.last.x !== cur.x || paint.last.z !== cur.z)) {
-                paint.moved = true;
-                mutateLine(paint.last, cur, paint.layer, targetId);
-                paint.last = cur;
-              }
-            }
-            const drag = structureDragRef.current;
-            if (drag) {
-              if (drag.last.x !== hit.x || drag.last.z !== hit.z) {
-                drag.moved = true;
-                drag.last = { x: hit.x, z: hit.z };
-                const ghost = ghostRef.current;
-                if (ghost && ghost.id === -1) {
-                  ghost.x = hit.x;
-                  ghost.z = hit.z;
-                  refreshStructureGhost();
-                }
-              }
-            }
-            return;
-          }
-          if (modeRef.current === "select") {
-            const drag = selectDragRef.current;
-            if (drag && drag.pointerId === e.pointerId) {
-              if (drag.start.x !== hit.x || drag.start.z !== hit.z) {
-                drag.moved = true;
-                const box = normalizeBoxes(
-                  drag.start.x,
-                  layerRef.current,
-                  drag.start.z,
-                  hit.x,
-                  layerRef.current,
-                  hit.z,
-                );
-                if (drag.append) {
-                  selectionRef.current = {
-                    boxes: [...selectionRef.current.boxes.filter(Boolean), box],
-                    activeBox: box,
-                    layer: layerRef.current,
-                  };
-                } else {
-                  selectionRef.current = {
-                    boxes: [box],
-                    activeBox: box,
-                    layer: layerRef.current,
-                  };
-                }
-                renderer.setSelection(selectionRef.current);
-                updateSelectionInfo();
-              }
-            }
-          }
-        };
-
-        const handlePointerUp = (e: PointerEvent) => {
-          if (e.pointerType === "touch") {
-            gesturesRef.current.pointers.delete(e.pointerId);
-            if (gesturesRef.current.pointers.size < 2) {
-              gesturesRef.current.pinchDist = 0;
-            }
-            return;
-          }
-          try {
-            canvas.releasePointerCapture(e.pointerId);
-          } catch {
-            // ignore
-          }
-          if (panRef.current && panRef.current.pointerId === e.pointerId) {
-            panRef.current = null;
-            return;
-          }
-          if (orbitRef.current && orbitRef.current.pointerId === e.pointerId) {
-            orbitRef.current = null;
-            return;
-          }
-          const paint = paintRef.current;
-          if (paint && paint.pointerId === e.pointerId) {
-            paintRef.current = null;
-            return;
-          }
-          const drag = structureDragRef.current;
-          if (drag) {
-            structureDragRef.current = null;
-            if (drag.moved) {
-              placeStructure(drag.doc, drag.last);
-              setGhost(null);
-              renderer.setGhost(null);
-            }
-            return;
-          }
-          const sel = selectDragRef.current;
-          if (sel && sel.pointerId === e.pointerId) {
-            selectDragRef.current = null;
-            if (!sel.moved) {
-              const hit = hoverFromEvent(e);
-              if (hit) {
-                if (!sel.append) {
-                  const exists = selectionRef.current.boxes.some((box) =>
-                    selectionContains(box, hit.x, layerRef.current, hit.z),
-                  );
-                  if (exists) {
-                    clearSelection();
-                  } else {
-                    const box = normalizeBoxes(
-                      hit.x,
-                      layerRef.current,
-                      hit.z,
-                      hit.x,
-                      layerRef.current,
-                      hit.z,
-                    );
-                    selectionRef.current = {
-                      boxes: [box],
-                      activeBox: box,
-                      layer: layerRef.current,
-                    };
-                    renderer.setSelection(selectionRef.current);
-                    updateSelectionInfo();
-                  }
-                } else {
-                  const box = normalizeBoxes(
-                    hit.x,
-                    layerRef.current,
-                    hit.z,
-                    hit.x,
-                    layerRef.current,
-                    hit.z,
-                  );
-                  selectionRef.current = {
-                    boxes: [...selectionRef.current.boxes, box],
-                    activeBox: box,
-                    layer: layerRef.current,
-                  };
-                  renderer.setSelection(selectionRef.current);
-                  updateSelectionInfo();
-                }
-              }
-            }
-          }
-        };
-
-        const handleWheel = (e: WheelEvent) => {
-          e.preventDefault();
-          if (e.ctrlKey || e.metaKey) {
-            setLayer((prev) => {
-              const next = prev + (e.deltaY < 0 ? 1 : -1);
-              return Math.min(data.sizeY - 1, Math.max(0, next));
-            });
-            return;
-          }
-          camera.zoomBy(e.deltaY > 0 ? 1.12 : 0.89);
-        };
-
-        const handleContextMenu = (e: MouseEvent) => e.preventDefault();
-
-        const handleDoubleClick = (e: MouseEvent) => {
-          const hit = hoverFromEvent(e);
-          if (!hit) return;
-          pickBlock(hit.x, layerRef.current, hit.z);
-        };
-
-        canvas.addEventListener("pointerdown", handlePointerDown);
-        canvas.addEventListener("pointermove", handlePointerMove);
-        canvas.addEventListener("pointerup", handlePointerUp);
-        canvas.addEventListener("pointercancel", handlePointerUp);
-        canvas.addEventListener("wheel", handleWheel, { passive: false });
-        canvas.addEventListener("contextmenu", handleContextMenu);
-        canvas.addEventListener("dblclick", handleDoubleClick);
-
-        const keyHandler = (e: KeyboardEvent) => {
-          const target = e.target as HTMLElement | null;
-          if (
-            target &&
-            (target.tagName === "INPUT" ||
-              target.tagName === "TEXTAREA" ||
-              target.isContentEditable)
-          ) {
-            return;
-          }
-          const keyName = e.key.toLowerCase();
-          if ((e.ctrlKey || e.metaKey) && keyName === "z") {
-            e.preventDefault();
-            if (e.shiftKey) {
-              performRedo();
-            } else {
-              performUndo();
-            }
-            return;
-          }
-          if ((e.ctrlKey || e.metaKey) && keyName === "y") {
-            e.preventDefault();
-            performRedo();
-            return;
-          }
-          if ((e.ctrlKey || e.metaKey) && keyName === "a") {
-            e.preventDefault();
-            selectAll();
-            return;
-          }
-          if ((e.ctrlKey || e.metaKey) && keyName === "c") {
-            e.preventDefault();
-            copySelection(false);
-            return;
-          }
-          if ((e.ctrlKey || e.metaKey) && keyName === "x") {
-            e.preventDefault();
-            copySelection(true);
-            return;
-          }
-          if ((e.ctrlKey || e.metaKey) && keyName === "v") {
-            e.preventDefault();
-            const hover = hoverRef.current;
-            if (hover) pasteClipboard({ x: hover.x, y: layerRef.current, z: hover.z });
-            return;
-          }
-          if (keyName === "delete" || keyName === "backspace") {
-            e.preventDefault();
-            deleteSelection();
-            return;
-          }
-          if (keyName === "enter") {
-            e.preventDefault();
-            saveStructure();
-            return;
-          }
-          if (keyName === "escape") {
-            clearSelection();
-            setGhost(null);
-            ghostDyRef.current = 0;
-            renderer.setGhost(null);
-            return;
-          }
-          if (keyName === "b") {
-            switchMode("build");
-            return;
-          }
-          if (keyName === "w") {
-            switchMode("wire");
-            return;
-          }
-          if (keyName === "v" && !e.ctrlKey && !e.metaKey) {
-            switchMode("select");
-            return;
-          }
-          if (keyName === "g") {
-            setGridVisible((prev) => {
-              const next = !prev;
-              renderer.setGridVisible(next);
-              return next;
-            });
-            return;
-          }
-          if (keyName === "m") {
-            measureRef.current = measureRef.current ? null : { x: 0, z: 0 };
-            measureFromRef.current = hoverRef.current;
-            if (!measureRef.current) setMeasureInfo(null);
-            return;
-          }
-          if (keyName === " ") {
-            e.preventDefault();
-            if (simRunning) {
-              stopSim();
-            } else {
-              startSim("run");
-            }
-            return;
-          }
-          const preset = PRESET_KEYS.find((p) => p.key === keyName);
-          if (preset) {
-            camera.applyPreset(preset.preset);
-            return;
-          }
-          if (keyName === "pageup") {
-            setLayer((prev) => Math.min(data.sizeY - 1, prev + 1));
-            return;
-          }
-          if (keyName === "pagedown") {
-            setLayer((prev) => Math.max(0, prev - 1));
-          }
-        };
-        window.addEventListener("keydown", keyHandler);
-
-        const cloudRefresh = async () => {
-          try {
-            const list = await trpcClient.circuits.list.query();
-            if (!cancelled) {
-              setCircuits(list);
-              setCloudOk(true);
-            }
-          } catch {
-            if (!cancelled) setCloudOk(false);
-          }
-        };
-        void cloudRefresh();
-
-        cleanup = () => {
-          window.removeEventListener("keydown", keyHandler);
-          canvas.removeEventListener("pointerdown", handlePointerDown);
-          canvas.removeEventListener("pointermove", handlePointerMove);
-          canvas.removeEventListener("pointerup", handlePointerUp);
-          canvas.removeEventListener("pointercancel", handlePointerUp);
-          canvas.removeEventListener("wheel", handleWheel);
-          canvas.removeEventListener("contextmenu", handleContextMenu);
-          canvas.removeEventListener("dblclick", handleDoubleClick);
-          resizeObserver.disconnect();
-          renderer.engine.stopRenderLoop();
-          renderer.dispose();
-          rendererRef.current = null;
-          worldRef.current = null;
-          simWorldRef.current = null;
-          cameraCtlRef.current = null;
-        };
-
-        if (!cancelled) setBooted(true);
-      } catch (err) {
-        if (!cancelled) {
-          setBootError(err instanceof Error ? err.message : "初始化失败");
-        }
-      }
+    let raf = 0;
+    const loop = () => {
+      draw();
+      raf = requestAnimationFrame(loop);
     };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [draw]);
 
-    void boot();
-
-    return () => {
-      cancelled = true;
-      if (unmounted) return;
-      unmounted = true;
-      cleanup?.();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [circuitId]);
-
-  useEffect(() => {
-    rendererRef.current?.setGridVisible(gridVisible);
-  }, [gridVisible]);
-
-  useEffect(() => {
-    rendererRef.current?.setLayer(layer);
-    const ghost = ghostRef.current;
-    if (ghost) {
-      ghost.y = ghost.id === -1 ? 0 : layer;
-      if (ghost.id === -1) {
-        refreshStructureGhost();
-      } else {
-        refreshGhostValidity();
+  // ---------- 模拟循环 ----------
+  const handleEvents = useCallback((events: SimEvent[]) => {
+    for (const e of events) {
+      if (e.type === "note") {
+        playNote(e.pitch);
+        flashesRef.current.set(keyOf(e.x, e.y, e.z), performance.now() + 500);
       }
     }
-    setHoverInfo((prev) => ({ ...prev, show: false }));
-  }, [layer, refreshGhostValidity, refreshStructureGhost]);
+  }, []);
 
   useEffect(() => {
-    const id = window.setInterval(() => {
-      if (!simRunning) return;
-      const world = worldRef.current;
-      if (!world) return;
-      const speed = TICK_SECONDS[simSpeedRef.current] ?? 0.5;
-      world.tick();
-      setSimTick((prev) => prev + 1);
-      const stats = world.stats();
-      setSimStats(stats);
-      const dbg = debugRef.current;
-      if (dbg.mode === "breakpoint" && stats.tick >= dbg.breakAt) {
-        dbg.mode = "off";
-        setDebugState("off");
-        pushLog(`命中断点 @ tick ${stats.tick}`);
-        toast.info(`已暂停在 tick ${stats.tick}`);
+    if (!running) return;
+    const iv = setInterval(() => {
+      // 记录模式：步进前先拍快照（上限内）
+      if (recording && snapsRef.current.length < MAX_SNAPS) {
+        snapsRef.current.push(worldRef.current.snapshot());
       }
-    }, Math.max(30, (TICK_SECONDS[simSpeed] ?? 0.5) * 1000));
-    return () => window.clearInterval(id);
-  }, [simRunning, simSpeed, pushLog]);
+      handleEvents(worldRef.current.step());
+      // 帧静态/动态判定：与上一 tick 的运行时签名比较（prevSigRef 恒为当前 tick 的签名）
+      const sig = worldRef.current.stateSignature();
+      setFrameStatic(sig === prevSigRef.current);
+      prevSigRef.current = sig;
+      setTickDisplay(worldRef.current.tick);
+      if (recording) setViewTick(worldRef.current.tick);
+    }, 1000 / speed);
+    return () => clearInterval(iv);
+  }, [running, speed, handleEvents, recording]);
 
-  useEffect(() => {
-    return () => {
-      if (autoSaveTimerRef.current !== null) {
-        window.clearTimeout(autoSaveTimerRef.current);
+  /** 从快照重建指定 tick 的运行时签名（用于回放时的帧静态判定；t<=0 返回空串表示"无上一帧"） */
+  const sigAtTick = useCallback((t: number): string => {
+    if (t <= 0) return "";
+    const snaps = snapsRef.current;
+    let idx = -1;
+    for (let i = 0; i < snaps.length; i++) {
+      if (snaps[i].tick <= t) idx = i;
+      else break;
+    }
+    const w = new World();
+    if (idx >= 0) {
+      w.restoreSnapshot(snaps[idx]);
+      for (let k = snaps[idx].tick; k < t; k++) w.step();
+    }
+    return w.stateSignature();
+  }, []);
+
+  /** 若在回放历史，先恢复暂存的真实世界（继续运行/单步前调用） */
+  const resumeRealWorld = useCallback(() => {
+    if (simWorldRef.current) {
+      worldRef.current = simWorldRef.current;
+      simWorldRef.current = null;
+      const sig = worldRef.current.stateSignature();
+      const t = worldRef.current.tick;
+      setFrameStatic(t === 0 ? true : sig === sigAtTick(t - 1));
+      prevSigRef.current = sig;
+      setTickDisplay(t);
+      if (recording) setViewTick(t);
+      forceRender((n) => n + 1);
+    }
+  }, [recording, sigAtTick]);
+
+  const stepOnce = useCallback(() => {
+    if (simWorldRef.current) {
+      worldRef.current = simWorldRef.current;
+      simWorldRef.current = null;
+      // 从回放位置回到最新：签名基线同步到真实世界的当前 tick
+      prevSigRef.current = worldRef.current.stateSignature();
+    }
+    if (recording && snapsRef.current.length < MAX_SNAPS) {
+      snapsRef.current.push(worldRef.current.snapshot());
+    }
+    handleEvents(worldRef.current.step());
+    const sig = worldRef.current.stateSignature();
+    setFrameStatic(sig === prevSigRef.current);
+    prevSigRef.current = sig;
+    setTickDisplay(worldRef.current.tick);
+    if (recording) setViewTick(worldRef.current.tick);
+  }, [handleEvents, recording]);
+
+  const resetSim = useCallback(() => {
+    setRunning(false);
+    worldRef.current.clearRuntime();
+    setTickDisplay(0);
+    flashesRef.current.clear();
+    snapsRef.current = [];
+    simWorldRef.current = null;
+    // tick 0 一律视为静态帧，签名基线重置为初始状态
+    prevSigRef.current = worldRef.current.stateSignature();
+    setFrameStatic(true);
+    if (recording) setViewTick(0);
+    forceRender((n) => n + 1);
+  }, [recording]);
+
+  // ---------- 调试模式进出 ----------
+  const enterDebug = useCallback(
+    (record: boolean) => {
+      setRecording(record);
+      snapsRef.current = [];
+      simWorldRef.current = null;
+      // 进入调试 = 从干净的初始状态开始：重置运行时（元件布局保留），tick 归零
+      worldRef.current.clearRuntime();
+      setTickDisplay(0);
+      flashesRef.current.clear();
+      setViewTick(0);
+      setDebugMode(true);
+      setRunning(false);
+      setDebugEntryOpen(false);
+      // tick 0 一律视为静态帧
+      const w = worldRef.current;
+      let prevSig = w.stateSignature();
+      setFrameStatic(true);
+      if (simToStatic) {
+        // 模拟到静态：连续步进（不触发音效/事件），直到某帧与上一帧签名一致，上限 600 tick。
+        // 忽略 tick 1 的静态帧：tick 0 刚被清零、tick 1 尚未施加信号，
+        // 两者签名必然相同，若不忽略会永远停在 tick 1。
+        let settled = false;
+        for (let i = 0; i < MAX_SNAPS; i++) {
+          if (record && snapsRef.current.length < MAX_SNAPS) {
+            snapsRef.current.push(w.snapshot());
+          }
+          w.step();
+          const sig = w.stateSignature();
+          if (w.tick > 1 && sig === prevSig) {
+            settled = true;
+            break;
+          }
+          prevSig = sig;
+        }
+        prevSigRef.current = w.stateSignature();
+        setFrameStatic(settled);
+        setTickDisplay(w.tick);
+        if (record) setViewTick(w.tick);
+        if (settled) {
+          toast.success(`已模拟到 tick ${w.tick} 暂停：出现第一个静态帧`);
+        } else {
+          toast.info(`已模拟 ${MAX_SNAPS} tick 仍未出现静态帧（可能是振荡电路），已暂停`);
+        }
+      } else {
+        prevSigRef.current = prevSig;
       }
+    },
+    [simToStatic]
+  );
+
+  const exitDebug = useCallback(() => {
+    setDebugMode(false);
+    setRecording(false);
+    snapsRef.current = [];
+    simWorldRef.current = null;
+    prevSigRef.current = worldRef.current.stateSignature();
+    setTickDisplay(worldRef.current.tick);
+    forceRender((n) => n + 1);
+  }, []);
+
+  /** 回放：跳到指定 tick（仅在暂停时可用） */
+  const scrubTo = useCallback(
+    (target: number) => {
+      const snaps = snapsRef.current;
+      if (snaps.length === 0) return;
+      const cur = worldRef.current.tick;
+      setViewTick(target);
+      if (target >= cur) {
+        // 回到最新：若有暂存的真实世界则恢复
+        if (simWorldRef.current) {
+          worldRef.current = simWorldRef.current;
+          simWorldRef.current = null;
+        }
+        const sig = worldRef.current.stateSignature();
+        const t = worldRef.current.tick;
+        setFrameStatic(t === 0 ? true : sig === sigAtTick(t - 1));
+        prevSigRef.current = sig;
+        return;
+      }
+      // 暂存真实世界（第一次往回拖时）
+      if (!simWorldRef.current) simWorldRef.current = worldRef.current;
+      // 找 ≤ target 的最近快照，然后快进
+      let idx = -1;
+      for (let i = 0; i < snaps.length; i++) {
+        if (snaps[i].tick <= target) idx = i;
+        else break;
+      }
+      const w = new World();
+      if (idx >= 0) {
+        w.restoreSnapshot(snaps[idx]);
+        const from = snaps[idx].tick;
+        for (let t = from; t < target; t++) w.step();
+      }
+      worldRef.current = w;
+      const sig = w.stateSignature();
+      setFrameStatic(target === 0 ? true : sig === sigAtTick(target - 1));
+      prevSigRef.current = sig;
+      setTickDisplay(target);
+      forceRender((n) => n + 1);
+    },
+    [sigAtTick]
+  );
+
+  // ---------- 编辑操作 ----------
+  const pushHistory = useCallback((e: HistoryEntry) => {
+    undoRef.current.push(e);
+    if (undoRef.current.length > 200) undoRef.current.shift();
+    redoRef.current = [];
+    setUndoCount(undoRef.current.length);
+    setRedoCount(0);
+    snapsRef.current = [];
+    simWorldRef.current = null;
+    forceRender((n) => n + 1);
+  }, []);
+
+  const placeAt = useCallback(
+    (x: number, z: number) => {
+      if (readOnly || debugMode) return;
+      const w = worldRef.current;
+      const k = keyOf(x, layer, z);
+      const existing = w.cells.get(k);
+      const prev = existing ? JSON.stringify({ t: existing.t, f: existing.f, on: existing.on, d: existing.d, m: existing.m }) : null;
+      const def = BLOCK_DEFS[brush];
+      const cell: Parameters<World["place"]>[3] = { t: brush, f: def.directional ? facing : ((0) as Facing) };
+      if (brush === "torch" && torchWall) cell.w = true;
+      const next = JSON.stringify(cell);
+      if (prev === next) return;
+      // 支撑校验：不完整方块下方需完整方块；侧插火把的附着方向也需完整方块
+      if (!w.canPlace(x, layer, z, cell)) {
+        toast.error(
+          brush === "torch" && torchWall
+            ? "侧插火把的附着方向必须是完整方块（实体方块/玻璃/灯/活塞/音符盒）"
+            : "该元件下方需要是完整方块（实体方块/玻璃/灯/活塞/音符盒）",
+          { className: "toast-support-error" },
+        );
+        return;
+      }
+      w.place(x, layer, z, cell);
+      pushHistory({ kind: "place", key: k, prev, next });
+      setCellCount(w.cells.size);
+      setDirty(true);
+    },
+    [brush, facing, torchWall, layer, pushHistory, readOnly, debugMode],
+  );
+
+  const eraseAt = useCallback(
+    (x: number, z: number) => {
+      if (readOnly || debugMode) return;
+      const w = worldRef.current;
+      const k = keyOf(x, layer, z);
+      const existing = w.cells.get(k);
+      if (!existing) return;
+      const prev = JSON.stringify({ t: existing.t, f: existing.f, on: existing.on, d: existing.d, m: existing.m });
+      w.remove(x, layer, z);
+      pushHistory({ kind: "erase", key: k, prev, next: null });
+      setCellCount(w.cells.size);
+      setDirty(true);
+    },
+    [layer, pushHistory, readOnly, debugMode],
+  );
+
+  const interactAt = useCallback(
+    (x: number, z: number) => {
+      if (debugMode) return; // 调试模式禁止改变元件状态
+      const events = worldRef.current.interact(x, layer, z);
+      handleEvents(events);
+      setDirty(true);
+    },
+    [layer, handleEvents, debugMode],
+  );
+
+  // ---------- 元件属性弹窗（鼠标工具右键打开） ----------
+  const [propsTarget, setPropsTarget] = useState<{ x: number; z: number } | null>(null);
+  const propsCell: CellProps | null = (() => {
+    if (!propsTarget) return null;
+    const c = worldRef.current.cells.get(keyOf(propsTarget.x, layer, propsTarget.z));
+    if (!c) return null;
+    return {
+      t: c.t, f: c.f, on: c.on, d: c.d, m: c.m, w: c.wall, n: c.n, pitch: c.pitch, dot: c.dot,
+      power: c.power, strong: c.strong, lit: c.lit, output: c.output, extended: c.extended,
+    };
+  })();
+
+  const applyProps = useCallback(
+    (patch: PropsPatch) => {
+      if (!propsTarget || readOnly || debugMode) return;
+      const w = worldRef.current;
+      const k = keyOf(propsTarget.x, layer, propsTarget.z);
+      const c = w.cells.get(k);
+      if (!c) return;
+      const prev = cellRaw(c);
+      if (patch.f !== undefined && BLOCK_DEFS[c.t].directional) c.f = patch.f;
+      if (patch.on !== undefined) c.on = patch.on;
+      if (patch.d !== undefined) c.d = patch.d;
+      if (patch.m !== undefined) c.m = patch.m;
+      if (patch.w !== undefined) c.wall = patch.w;
+      if (patch.n !== undefined) c.n = patch.n;
+      if (patch.pitch !== undefined) c.pitch = patch.pitch;
+      if (patch.dot !== undefined) c.dot = patch.dot;
+      const next = cellRaw(c);
+      if (prev !== next) {
+        pushHistory({ kind: "place", key: k, prev, next });
+        setDirty(true);
+      }
+      forceRender((n) => n + 1);
+    },
+    [propsTarget, layer, readOnly, pushHistory, debugMode],
+  );
+
+  // ---------- 框选 ----------
+  const selRef = useRef<{ x0: number; z0: number; x1: number; z1: number } | null>(null);
+  const selDragRef = useRef<{
+    mode: "new" | "move";
+    anchorX: number;
+    anchorZ: number;
+    origins: Array<{ x: number; z: number; raw: string }>;
+    dx: number;
+    dz: number;
+  } | null>(null);
+  const [selCount, setSelCount] = useState(0);
+
+  const clearSelection = useCallback(() => {
+    selRef.current = null;
+    setSelCount(0);
+  }, []);
+
+  const countCellsInSel = useCallback(() => {
+    const sel = selRef.current;
+    if (!sel) return 0;
+    let n = 0;
+    for (let x = sel.x0; x <= sel.x1; x++)
+      for (let z = sel.z0; z <= sel.z1; z++)
+        if (worldRef.current.cells.has(keyOf(x, layer, z))) n++;
+    return n;
+  }, [layer]);
+
+  /** 提交选区移动：源格移除 + 目标格放置，合并为一条批量历史 */
+  const commitSelectionMove = useCallback(
+    (d: { origins: Array<{ x: number; z: number; raw: string }>; dx: number; dz: number }) => {
+      const w = worldRef.current;
+      const affected = new Map<string, HistorySub>();
+      for (const o of d.origins) {
+        const k = keyOf(o.x, layer, o.z);
+        affected.set(k, { key: k, prev: o.raw, next: null });
+      }
+      for (const o of d.origins) {
+        const dk = keyOf(o.x + d.dx, layer, o.z + d.dz);
+        const existing = affected.get(dk);
+        if (existing) existing.next = o.raw;
+        else {
+          const ex = w.cells.get(dk);
+          affected.set(dk, { key: dk, prev: ex ? cellRaw(ex) : null, next: o.raw });
+        }
+      }
+      for (const sub of affected.values()) {
+        const [x, , z] = parseKey(sub.key);
+        if (sub.next == null) w.remove(x, layer, z);
+        else w.place(x, layer, z, JSON.parse(sub.next));
+      }
+      pushHistory({ kind: "batch", entries: [...affected.values()] });
+      const sel = selRef.current;
+      if (sel) selRef.current = { x0: sel.x0 + d.dx, z0: sel.z0 + d.dz, x1: sel.x1 + d.dx, z1: sel.z1 + d.dz };
+      setCellCount(w.cells.size);
+      setDirty(true);
+    },
+    [layer, pushHistory],
+  );
+
+  const deleteSelection = useCallback(() => {
+    if (readOnly || debugMode) return;
+    const sel = selRef.current;
+    if (!sel) return;
+    const w = worldRef.current;
+    const subs: HistorySub[] = [];
+    for (let x = sel.x0; x <= sel.x1; x++) {
+      for (let z = sel.z0; z <= sel.z1; z++) {
+        const k = keyOf(x, layer, z);
+        const c = w.cells.get(k);
+        if (c) {
+          subs.push({ key: k, prev: cellRaw(c), next: null });
+          w.remove(x, layer, z);
+        }
+      }
+    }
+    if (subs.length > 0) {
+      pushHistory({ kind: "batch", entries: subs });
+      setCellCount(w.cells.size);
+      setDirty(true);
+    }
+    clearSelection();
+  }, [layer, readOnly, debugMode, pushHistory, clearSelection]);
+
+  // ---------- 剪贴板（复制/剪切/粘贴） ----------
+  const clipboardRef = useRef<Array<{ dx: number; dz: number; raw: string }> | null>(null);
+  const clipAnchorRef = useRef<{ x: number; z: number } | null>(null);
+  const ghostAnchorRef = useRef<{ x: number; z: number } | null>(null);
+  /** 结构导入预览：记录 dy 偏移，粘贴时写入对应层 */
+  const [ghostOn, setGhostOn] = useState(false);
+  const ghostDyRef = useRef(0);
+  const [ghostInfo, setGhostInfo] = useState<string | null>(null);
+  const [structOpen, setStructOpen] = useState(false);
+  const structQuery = trpc.circuits.listPublic.useQuery({ limit: 24 }, { enabled: structOpen });
+
+  const copySelection = useCallback(
+    async (cut: boolean) => {
+      const sel = selRef.current;
+      if (!sel) return;
+      const w = worldRef.current;
+      const items: Array<{ dx: number; dz: number; raw: string }> = [];
+      for (let x = sel.x0; x <= sel.x1; x++) {
+        for (let z = sel.z0; z <= sel.z1; z++) {
+          const c = w.cells.get(keyOf(x, layer, z));
+          if (c) items.push({ dx: x - sel.x0, dz: z - sel.z0, raw: cellRaw(c) });
+        }
+      }
+      if (items.length === 0) return;
+      clipboardRef.current = items;
+      clipAnchorRef.current = { x: sel.x0, z: sel.z0 };
+      try {
+        await navigator.clipboard.writeText(
+          `redstone-clipboard:v1:${JSON.stringify({ y: layer, cells: items })}`,
+        );
+      } catch {
+        // 系统剪贴板不可用时仍保留应用内剪贴板
+      }
+      if (cut && !readOnly) {
+        deleteSelection();
+        toast.success(`已剪切 ${items.length} 个元件`);
+      } else {
+        toast.success(`已复制 ${items.length} 个元件`);
+      }
+    },
+    [layer, readOnly, deleteSelection],
+  );
+
+  const cancelGhost = useCallback(() => {
+    ghostAnchorRef.current = null;
+    ghostDyRef.current = 0;
+    setGhostOn(false);
+    setGhostInfo(null);
+  }, []);
+
+  /** 从应用内剪贴板或系统剪贴板读取并进入放置预览 */
+  const startPaste = useCallback(async () => {
+    if (readOnly || debugMode) return;
+    let items = clipboardRef.current;
+    let clipLayer = layer;
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text.startsWith("redstone-clipboard:v1:")) {
+        const data = JSON.parse(text.slice("redstone-clipboard:v1:".length)) as {
+          y: number;
+          cells: Array<{ dx: number; dz: number; raw: string }>;
+        };
+        if (Array.isArray(data.cells) && data.cells.length > 0) {
+          items = data.cells;
+          clipLayer = data.y;
+        }
+      }
+    } catch {
+      // 读不到系统剪贴板就用应用内的
+    }
+    if (!items || items.length === 0) {
+      toast.info("剪贴板为空：先用选择工具框选后按 Ctrl+C");
+      return;
+    }
+    clipboardRef.current = items;
+    clipAnchorRef.current = null;
+    ghostDyRef.current = 0;
+    // 从当前鼠标悬停位置开始预览，没悬停就放在视图中央
+    const anchor = hoverRef.current ?? { x: 0, z: 0 };
+    ghostAnchorRef.current = { x: anchor.x, z: anchor.z };
+    setGhostOn(true);
+    setGhostInfo(null);
+    // 跨层粘贴：切层会触发「切层清空粘贴预览」副作用，先抑制一次（见 clearOnSwitchRef）
+    if (clipLayer !== layer) {
+      clearOnSwitchRef.current = false;
+      setLayer(clipLayer);
+    }
+    toast.info("移动鼠标选择粘贴位置，点击或 Ctrl+V 放下 · Esc 取消");
+  }, [layer, readOnly, debugMode]);
+
+  /** 导入公开电路作为「结构」：整体缩放到 24 格内，跟随光标预览 */
+  const startStructGhost = useCallback(
+    (name: string, dataJson: string) => {
+      if (readOnly || debugMode) return;
+      let data: CircuitData;
+      try {
+        data = JSON.parse(dataJson);
+      } catch {
+        toast.error("结构数据解析失败");
+        return;
+      }
+      const entries = Object.entries(data.cells ?? {});
+      if (entries.length === 0) {
+        toast.info("该结构是空的");
+        return;
+      }
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, minZ = Infinity, maxZ = -Infinity;
+      const parsed = entries.map(([k, p]) => {
+        const [x, y, z] = parseKey(k);
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+        minY = Math.min(minY, y);
+        minZ = Math.min(minZ, z);
+        maxZ = Math.max(maxZ, z);
+        return { x, y, z, p };
+      });
+      // 底面压到当前层
+      const dy = layer - minY;
+      // 缩放：使宽高 ≤ 24 格（仅缩小）
+      const wdt = maxX - minX + 1;
+      const hgt = maxZ - minZ + 1;
+      const sc = Math.min(1, 24 / wdt, 24 / hgt);
+      const r = (v: number) => (sc >= 1 ? v : Math.round(v * sc));
+      // 逐坐标取整可能把相邻元件重叠到同一格（dedupe 后原件丢失）；
+      // 先建立整格映射，再对被挤掉的元件按距离外扩找最近空位，保证不丢件
+      const taken = new Set<string>();
+      const items: Array<{ dx: number; dz: number; raw: string }> = [];
+      // 致密结构（如满铺平面）缩到 24 格时溢出可能很多，搜索半径要覆盖最坏情况
+      const maxRing = Math.ceil(Math.sqrt(parsed.length)) + 2;
+      for (const c of parsed) {
+        const wantX = r(c.x - minX);
+        const wantZ = r(c.z - minZ);
+        let bx = -1;
+        let bz = -1;
+        if (!taken.has(`${wantX},${wantZ}`)) {
+          bx = wantX;
+          bz = wantZ;
+        } else {
+          // 从目标格按方环外扩找最近空位
+          outer: for (let ring = 1; ring <= maxRing; ring++) {
+            for (let ox = -ring; ox <= ring; ox++) {
+              for (let oz = -ring; oz <= ring; oz++) {
+                if (Math.max(Math.abs(ox), Math.abs(oz)) !== ring) continue;
+                const nx = wantX + ox;
+                const nz = wantZ + oz;
+                if (nx < 0 || nz < 0 || taken.has(`${nx},${nz}`)) continue;
+                bx = nx;
+                bz = nz;
+                break outer;
+              }
+            }
+          }
+        }
+        // 找不到空位（理论上不可能）就跳过该元件，绝不产生重叠
+        if (bx < 0) continue;
+        taken.add(`${bx},${bz}`);
+        items.push({ dx: bx, dz: bz, raw: JSON.stringify(c.p) });
+      }
+      clipboardRef.current = items;
+      clipAnchorRef.current = null;
+      ghostDyRef.current = dy;
+      const anchor = hoverRef.current ?? { x: 0, z: 0 };
+      ghostAnchorRef.current = { x: anchor.x, z: anchor.z };
+      setGhostOn(true);
+      const dims = `${r(wdt - 1) + 1}×${r(hgt - 1) + 1}`;
+      setGhostInfo(`结构「${name}」 · ${items.length} 个元件 · ${dims} 格${sc < 1 ? `（已缩放至 ${Math.round(sc * 100)}%）` : ""}`);
+      setStructOpen(false);
+    },
+    [layer, readOnly, debugMode],
+  );
+
+  /** 在指定锚点放下剪贴板/结构内容，返回是否有实际放置 */
+  const commitGhost = useCallback(() => {
+    const items = clipboardRef.current;
+    const anchor = ghostAnchorRef.current;
+    if (!items || !anchor || readOnly) return false;
+    const w = worldRef.current;
+    const dy = ghostDyRef.current;
+    const subs: HistorySub[] = [];
+    let placed = 0;
+    for (const it of items) {
+      const x = anchor.x + it.dx;
+      const z = anchor.z + it.dz;
+      const k = keyOf(x, layer + dy, z);
+      const ex = w.cells.get(k);
+      const prev = ex ? cellRaw(ex) : null;
+      if (prev === it.raw) continue;
+      w.place(x, layer + dy, z, JSON.parse(it.raw));
+      subs.push({ key: k, prev, next: it.raw });
+      placed++;
+    }
+    if (subs.length > 0) {
+      pushHistory({ kind: "batch", entries: subs });
+      setCellCount(w.cells.size);
+      setDirty(true);
+    }
+    if (placed > 0) toast.success(`已放置 ${placed} 个元件`);
+    // 放下后结束预览（结构导入只放一次；Ctrl+V 可再次呼出剪贴板）
+    cancelGhost();
+    return placed > 0;
+  }, [layer, readOnly, pushHistory, cancelGhost]);
+
+  // 切换工具或图层时清空选区与粘贴预览；跨层粘贴会先抑制一次（见 startPaste）
+  const clearOnSwitchRef = useRef(true);
+  useEffect(() => {
+    if (clearOnSwitchRef.current) {
+      clearSelection();
+      cancelGhost();
+    }
+    clearOnSwitchRef.current = true;
+  }, [tool, layer, clearSelection, cancelGhost]);
+
+  const applyHistory = useCallback((entries: HistoryEntry[], dir: "undo" | "redo") => {
+    const w = worldRef.current;
+    const flat: HistorySub[] = [];
+    for (const e of entries) {
+      if (e.kind === "batch") flat.push(...e.entries);
+      else flat.push(e);
+    }
+    for (const e of flat) {
+      const [x, y, z] = parseKey(e.key);
+      const raw = dir === "undo" ? e.prev : e.next;
+      if (raw == null) w.remove(x, y, z);
+      else w.place(x, y, z, JSON.parse(raw));
+    }
+    setCellCount(w.cells.size);
+    setDirty(true);
+    forceRender((n) => n + 1);
+  }, []);
+
+  const doUndo = useCallback(() => {
+    const e = undoRef.current.pop();
+    if (!e) return;
+    redoRef.current.push(e);
+    setUndoCount(undoRef.current.length);
+    setRedoCount(redoRef.current.length);
+    applyHistory([e], "undo");
+    clearSelection();
+  }, [applyHistory, clearSelection]);
+
+  const doRedo = useCallback(() => {
+    const e = redoRef.current.pop();
+    if (!e) return;
+    undoRef.current.push(e);
+    setUndoCount(undoRef.current.length);
+    setRedoCount(redoRef.current.length);
+    applyHistory([e], "redo");
+    clearSelection();
+  }, [applyHistory, clearSelection]);
+
+  // ---------- 指针交互 ----------
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const panStartRef = useRef<{ camX: number; camY: number; px: number; py: number } | null>(null);
+  const pinchRef = useRef<{ dist: number; zoom: number; cx: number; cy: number; wx: number; wz: number } | null>(null);
+  const paintModeRef = useRef<"place" | "erase" | null>(null);
+  const lastCellRef = useRef<{ x: number; z: number } | null>(null);
+  /** 选取元件工具：按下时暂存落点处的元件类型，松开时选中为笔刷 */
+  const pickPendingRef = useRef<{ t: BlockType } | null>(null);
+  /** 鼠标工具按下后拖动的元件 */
+  const cellDragRef = useRef<{ x: number; z: number; raw: string } | null>(null);
+  /** 拖动中的目标格（null = 还在原格，松开时切换状态） */
+  const dragGhostRef = useRef<{ x: number; z: number } | null>(null);
+  /** 长按打开属性弹窗的计时器；触发后记录已打开，避免松开时再切换状态 */
+  const longPressRef = useRef<{ timer: ReturnType<typeof setTimeout>; fired: boolean } | null>(null);
+
+  const toCell = useCallback((px: number, py: number) => {
+    const cam = cameraRef.current;
+    const s = CELL * cam.zoom;
+    return {
+      x: Math.floor((px - cam.x) / s),
+      z: Math.floor((py - cam.y) / s),
     };
   }, []);
 
-  const filteredInventory = useMemo(() => {
-    if (!invFilter.trim()) return inventory;
-    const q = invFilter.trim().toLowerCase();
-    return inventory.filter((item) => {
-      const nameNow = blockName(item.id).toLowerCase();
-      return nameNow.includes(q) || String(item.id).includes(q);
-    });
-  }, [inventory, invFilter]);
+  const paintLine = useCallback(
+    (from: { x: number; z: number }, to: { x: number; z: number }, mode: "place" | "erase") => {
+      const dx = to.x - from.x;
+      const dz = to.z - from.z;
+      const steps = Math.max(Math.abs(dx), Math.abs(dz), 1);
+      for (let i = 0; i <= steps; i++) {
+        const cx = Math.round(from.x + (dx * i) / steps);
+        const cz = Math.round(from.z + (dz * i) / steps);
+        if (mode === "place") placeAt(cx, cz);
+        else eraseAt(cx, cz);
+      }
+    },
+    [placeAt, eraseAt],
+  );
 
-  const filteredStructures = useMemo(() => {
-    if (!structureSearch.trim()) return circuits;
-    const q = structureSearch.trim().toLowerCase();
-    return circuits.filter(
-      (item) =>
-        item.name.toLowerCase().includes(q) ||
-        (item.description ?? "").toLowerCase().includes(q),
+  const localPos = (e: React.PointerEvent) => {
+    const rect = canvasRef.current!.getBoundingClientRect();
+    return { px: e.clientX - rect.left, py: e.clientY - rect.top };
+  };
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    const { px, py } = localPos(e);
+    pointersRef.current.set(e.pointerId, { x: px, y: py });
+
+    if (pointersRef.current.size === 2) {
+      // 双指捏合：记录初始中点及其下的世界坐标，缩放时锚定该点
+      const pts = [...pointersRef.current.values()];
+      const cx = (pts[0].x + pts[1].x) / 2;
+      const cy = (pts[0].y + pts[1].y) / 2;
+      const cam = cameraRef.current;
+      const s0 = CELL * cam.zoom;
+      pinchRef.current = {
+        dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
+        zoom: cam.zoom,
+        cx,
+        cy,
+        wx: (cx - cam.x) / s0,
+        wz: (cy - cam.y) / s0,
+      };
+      paintModeRef.current = null;
+      panStartRef.current = null;
+      return;
+    }
+
+    if (tool === "pan" || e.button === 1) {
+      panStartRef.current = { camX: cameraRef.current.x, camY: cameraRef.current.y, px, py };
+      return;
+    }
+    if (ghostAnchorRef.current && e.button === 0) {
+      // 粘贴预览模式：点击放下
+      commitGhost();
+      return;
+    }
+    if (tool === "select") {
+      const cell = toCell(px, py);
+      lastCellRef.current = cell;
+      const sel = selRef.current;
+      const inside = sel != null && !debugMode && cell.x >= sel.x0 && cell.x <= sel.x1 && cell.z >= sel.z0 && cell.z <= sel.z1;
+      if (inside && !readOnly && sel) {
+        // 从选区内按下：拖动移动整组元件
+        const origins: Array<{ x: number; z: number; raw: string }> = [];
+        for (let x = sel.x0; x <= sel.x1; x++) {
+          for (let z = sel.z0; z <= sel.z1; z++) {
+            const c = worldRef.current.cells.get(keyOf(x, layer, z));
+            if (c) origins.push({ x, z, raw: cellRaw(c) });
+          }
+        }
+        selDragRef.current = { mode: "move", anchorX: cell.x, anchorZ: cell.z, origins, dx: 0, dz: 0 };
+      } else {
+        selDragRef.current = { mode: "new", anchorX: cell.x, anchorZ: cell.z, origins: [], dx: 0, dz: 0 };
+        selRef.current = { x0: cell.x, z0: cell.z, x1: cell.x, z1: cell.z };
+        setSelCount(0);
+      }
+      return;
+    }
+    if (tool === "erase") {
+      if (readOnly || debugMode || e.button !== 0) return;
+      // 橡皮：按住拖动，划过的元件变成空气（复用画线插值，快速拖动不跳格）
+      const cell = toCell(px, py);
+      lastCellRef.current = cell;
+      paintModeRef.current = "erase";
+      eraseAt(cell.x, cell.z);
+      return;
+    }
+    if (tool === "picker") {
+      if (e.button !== 0) return;
+      // 选取元件：按下时暂存落点处的元件类型，松开时选中为笔刷
+      const cell = toCell(px, py);
+      lastCellRef.current = cell;
+      const c = worldRef.current.cells.get(keyOf(cell.x, layer, cell.z));
+      pickPendingRef.current = c ? { t: c.t } : null;
+      return;
+    }
+    if (readOnly) return;
+    const cell = toCell(px, py);
+    lastCellRef.current = cell;
+    if (e.button === 2) {
+      if (tool === "interact") {
+        // 鼠标工具右键：打开元件属性弹窗（红石粉在此切换无连接时的点状/十字形态）
+        const c = worldRef.current.cells.get(keyOf(cell.x, layer, cell.z));
+        if (c) setPropsTarget({ x: cell.x, z: cell.z });
+      } else {
+        paintModeRef.current = "erase";
+        eraseAt(cell.x, cell.z);
+      }
+    } else if (tool === null) {
+      paintModeRef.current = "place";
+      placeAt(cell.x, cell.z);
+    } else if (tool === "interact") {
+      // 按住记录起点；拖出本格才进入移动态，原地松开 = 切换状态
+      const c = worldRef.current.cells.get(keyOf(cell.x, layer, cell.z));
+      if (c) {
+        cellDragRef.current = { x: cell.x, z: cell.z, raw: cellRaw(c) };
+        dragGhostRef.current = null;
+        // 长按（约 0.5s）不移动：打开属性弹窗（触屏无右键时的入口）
+        const lp = { timer: setTimeout(() => {
+          lp.fired = true;
+          cellDragRef.current = null;
+          dragGhostRef.current = null;
+          setPropsTarget({ x: cell.x, z: cell.z });
+        }, 500), fired: false };
+        longPressRef.current = lp;
+      }
+    }
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const { px, py } = localPos(e);
+    pointersRef.current.set(e.pointerId, { x: px, y: py });
+
+    // 捏合缩放：锚定初始中点下的世界点，画面位置不随双指移动而平移
+    if (pinchRef.current && pointersRef.current.size >= 2) {
+      const pts = [...pointersRef.current.values()];
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      const cam = cameraRef.current;
+      const newZoom = Math.min(3, Math.max(0.35, pinchRef.current.zoom * (dist / pinchRef.current.dist)));
+      cam.zoom = newZoom;
+      cam.x = pinchRef.current.cx - pinchRef.current.wx * CELL * newZoom;
+      cam.y = pinchRef.current.cy - pinchRef.current.wz * CELL * newZoom;
+      return;
+    }
+
+    // 悬停信息
+    const cell = toCell(px, py);
+    hoverRef.current = cell;
+    const c = worldRef.current.cells.get(keyOf(cell.x, layer, cell.z));
+    setHoverInfo(
+      c
+        ? `${BLOCK_DEFS[c.t].name} · (${cell.x}, ${layer}, ${cell.z})${c.t === "dust" ? ` · 信号 ${c.power}` : ""}${c.t === "note_block" ? ` · 音高 ${c.pitch}` : ""}`
+        : `(${cell.x}, ${layer}, ${cell.z})`,
     );
-  }, [circuits, structureSearch]);
+
+    if (panStartRef.current) {
+      cameraRef.current.x = panStartRef.current.camX + (px - panStartRef.current.px);
+      cameraRef.current.y = panStartRef.current.camY + (py - panStartRef.current.py);
+      return;
+    }
+    if (selDragRef.current && tool === "select") {
+      const d = selDragRef.current;
+      if (d.mode === "new") {
+        selRef.current = {
+          x0: Math.min(d.anchorX, cell.x),
+          z0: Math.min(d.anchorZ, cell.z),
+          x1: Math.max(d.anchorX, cell.x),
+          z1: Math.max(d.anchorZ, cell.z),
+        };
+        setSelCount(countCellsInSel());
+      } else {
+        d.dx = cell.x - d.anchorX;
+        d.dz = cell.z - d.anchorZ;
+      }
+      return;
+    }
+    if (paintModeRef.current && lastCellRef.current) {
+      paintLine(lastCellRef.current, cell, paintModeRef.current);
+      lastCellRef.current = cell;
+    }
+    if (cellDragRef.current) {
+      if (cell.x !== cellDragRef.current.x || cell.z !== cellDragRef.current.z) {
+        // 拖到了别的格：显示移动幽灵，不切换状态；同时取消长按
+        dragGhostRef.current = { x: cell.x, z: cell.z };
+        if (longPressRef.current) {
+          clearTimeout(longPressRef.current.timer);
+          longPressRef.current = null;
+        }
+      } else {
+        dragGhostRef.current = null;
+      }
+    }
+    if (ghostAnchorRef.current) ghostAnchorRef.current = cell;
+  };
+
+  const onPointerUp = (e: React.PointerEvent) => {
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) pinchRef.current = null;
+    if (pointersRef.current.size === 0) {
+      // 选取元件工具：松开时把按下时落点处的元件选为当前笔刷
+      if (tool === "picker") {
+        const picked = pickPendingRef.current;
+        pickPendingRef.current = null;
+        if (picked) {
+          setBrush(picked.t);
+          setTool(null);
+          toast.success(`已选取「${BLOCK_DEFS[picked.t].name}」作为当前元件`);
+        }
+        panStartRef.current = null;
+        paintModeRef.current = null;
+        lastCellRef.current = null;
+        return;
+      }
+      // 长按已触发属性弹窗：本次按压不再产生切换/移动
+      const lpFired = longPressRef.current?.fired ?? false;
+      if (longPressRef.current) {
+        clearTimeout(longPressRef.current.timer);
+        longPressRef.current = null;
+      }
+      // 鼠标工具（原交互）：松开位置落在别的格才算移动，否则切换状态
+      const cd = cellDragRef.current;
+      if (cd && !lpFired) {
+        const { px: rpx, py: rpy } = localPos(e);
+        const rel = toCell(rpx, rpy);
+        if (debugMode) {
+          // 调试模式：布局与元件状态锁定，拖动/点击均不生效
+          toast.info("调试模式下电路布局已锁定：只能观察与平移，退出调试后再编辑");
+        } else if (rel.x !== cd.x || rel.z !== cd.z) {
+          const w = worldRef.current;
+          const fromK = keyOf(cd.x, layer, cd.z);
+          const toK = keyOf(rel.x, layer, rel.z);
+          const dest = w.cells.get(toK);
+          w.remove(cd.x, layer, cd.z);
+          w.place(rel.x, layer, rel.z, JSON.parse(cd.raw));
+          pushHistory({
+            kind: "batch",
+            entries: [
+              { key: fromK, prev: cd.raw, next: null },
+              { key: toK, prev: dest ? cellRaw(dest) : null, next: cd.raw },
+            ],
+          });
+          setCellCount(w.cells.size);
+          setDirty(true);
+        } else {
+          interactAt(cd.x, cd.z);
+        }
+        cellDragRef.current = null;
+        dragGhostRef.current = null;
+      }
+      const d = selDragRef.current;
+      if (d) {
+        if (d.mode === "new") {
+          const sel = selRef.current;
+          // 单击未拖动：点在元件上则选中该格（1×1 选区），点在空白处则清除选区
+          if (sel && sel.x0 === d.anchorX && sel.z0 === d.anchorZ && sel.x1 === d.anchorX && sel.z1 === d.anchorZ) {
+            if (worldRef.current.cells.get(keyOf(d.anchorX, layer, d.anchorZ))) {
+              setSelCount(1);
+            } else {
+              clearSelection();
+            }
+          }
+        } else if (d.dx !== 0 || d.dz !== 0) {
+          commitSelectionMove(d);
+        }
+        selDragRef.current = null;
+      }
+      panStartRef.current = null;
+      paintModeRef.current = null;
+      lastCellRef.current = null;
+    }
+  };
+
+  const onWheel = (e: React.WheelEvent) => {
+    const { px, py } = localPos(e as unknown as React.PointerEvent);
+    const cam = cameraRef.current;
+    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+    const newZoom = Math.min(3, Math.max(0.35, cam.zoom * factor));
+    const s0 = CELL * cam.zoom;
+    const wx = (px - cam.x) / s0;
+    const wz = (py - cam.y) / s0;
+    cam.zoom = newZoom;
+    cam.x = px - wx * CELL * newZoom;
+    cam.y = py - wz * CELL * newZoom;
+  };
+
+  // 编辑器内全局禁用浏览器右键菜单（右键已被占用：放置工具擦除、鼠标工具开属性弹窗）
+  useEffect(() => {
+    const suppress = (e: MouseEvent) => e.preventDefault();
+    document.addEventListener("contextmenu", suppress);
+    return () => document.removeEventListener("contextmenu", suppress);
+  }, []);
+
+  // ---------- 快捷键 ----------
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (e.key === "r" || e.key === "R") setFacing((f) => ((f + 1) % 4) as Facing);
+      else if (e.key === " ") {
+        e.preventDefault();
+        // 放置火把时空格切换「立于地面 / 依附侧墙」，否则空格运行/暂停模拟
+        if (tool === null && brush === "torch") setTorchWall((v) => !v);
+        else setRunning((r) => {
+          // 调试模式回放着历史时，恢复运行前先还原真实世界
+          if (!r && simWorldRef.current) {
+            worldRef.current = simWorldRef.current;
+            simWorldRef.current = null;
+            setTickDisplay(worldRef.current.tick);
+          }
+          return !r;
+        });
+      } else if (e.key === "[") setLayer((l) => Math.max(0, l - 1));
+      else if (e.key === "]") setLayer((l) => Math.min(MAX_LAYER, l + 1));
+      else if (mod && !e.shiftKey && e.key.toLowerCase() === "z") {
+        if (debugMode) return; // 调试模式下禁止撤销等编辑操作
+        e.preventDefault();
+        doUndo();
+      } else if (mod && (e.key.toLowerCase() === "y" || (e.shiftKey && e.key.toLowerCase() === "z"))) {
+        if (debugMode) return;
+        e.preventDefault();
+        doRedo();
+      } else if (mod && e.key.toLowerCase() === "c") {
+        if (tool === "select" && selRef.current) {
+          e.preventDefault();
+          copySelection(false);
+        }
+      } else if (mod && e.key.toLowerCase() === "x") {
+        if (tool === "select" && selRef.current && !readOnly && !debugMode) {
+          e.preventDefault();
+          copySelection(true);
+        }
+      } else if (mod && e.key.toLowerCase() === "v") {
+        if (debugMode) return;
+        e.preventDefault();
+        if (ghostOn) commitGhost();
+        else startPaste();
+      } else if (e.key === "Delete" || e.key === "Backspace") {
+        if (tool === "select" && selRef.current && !readOnly && !debugMode) {
+          e.preventDefault();
+          deleteSelection();
+        }
+      } else if (e.key === "Escape") {
+        cancelGhost();
+        clearSelection();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [doUndo, doRedo, tool, brush, readOnly, debugMode, ghostOn, copySelection, startPaste, commitGhost, deleteSelection, clearSelection, cancelGhost]);
+
+  // ---------- 保存 ----------
+  const serialize = () => JSON.stringify(worldRef.current.toJSON());
+
+  const doSave = async (vals: { name: string; description: string; isPublic: boolean }) => {
+    try {
+      if (circuitId != null && isOwner) {
+        await updateMutation.mutateAsync({ id: circuitId, ...vals, data: serialize() });
+        toast.success("已保存");
+      } else {
+        const { id: newId } = await createMutation.mutateAsync({ ...vals, data: serialize() });
+        toast.success("已保存到我的电路");
+        navigate(`/editor/${newId}`, { replace: true });
+      }
+      setDirty(false);
+      setName(vals.name);
+      setDesc(vals.description);
+      setIsPublic(vals.isPublic);
+      setSaveOpen(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "保存失败");
+    }
+  };
+
+  const doClone = async (vals: { name: string; description: string; isPublic: boolean }) => {
+    try {
+      const { id: newId } = await createMutation.mutateAsync({ ...vals, data: serialize() });
+      toast.success("已克隆到我的电路");
+      navigate(`/editor/${newId}`, { replace: true });
+      setCloneOpen(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "克隆失败");
+    }
+  };
+
+  /** 导出电路为本地 JSON 文件（可用“结构”功能重新导入） */
+  const doExport = () => {
+    const data = {
+      kind: "redstone-lab/circuit",
+      version: 1,
+      name,
+      description: desc,
+      exportedAt: new Date().toISOString(),
+      circuit: worldRef.current.toJSON(),
+    };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${name.trim() || "未命名电路"}.redstone.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success("已导出到本地文件");
+  };
+
+  const brushDef = BLOCK_DEFS[brush];
+
+  // ---------- 工具提示：点击工具/元件后展示介绍 1.5s（移动端为底部提示条，桌面端为悬停 Tooltip 的驻留） ----------
+  const isTouchRef = useRef(false);
+  useEffect(() => {
+    isTouchRef.current = window.matchMedia("(pointer: coarse)").matches;
+  }, []);
+  /** 当前通过点击强制展示的 tooltip（驻留 1.5s 后淡出卸载） */
+  const [tipOpen, setTipOpen] = useState<string | null>(null);
+  /** 淡出阶段：open 交还 Radix（播退出动画），内容保留直到动画播完 */
+  const [tipClosing, setTipClosing] = useState(false);
+  const tipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tipFadeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showTip = useCallback((title: string) => {
+    // 受控打开：走 Radix enter 动画（时长见 tooltip.tsx）
+    setTipOpen(title);
+    setTipClosing(false);
+    if (tipTimerRef.current) clearTimeout(tipTimerRef.current);
+    if (tipFadeRef.current) clearTimeout(tipFadeRef.current);
+    // 驻留 1.5s 后放开 open（Radix 播 exit 动画），动画播完再移除内容
+    tipTimerRef.current = setTimeout(() => {
+      setTipClosing(true);
+      tipFadeRef.current = setTimeout(() => {
+        setTipOpen(null);
+        setTipClosing(false);
+      }, 300); // 略长于退出动画，确保淡出播完再卸载
+    }, 1500);
+  }, []);
+  useEffect(() => () => {
+    if (tipTimerRef.current) clearTimeout(tipTimerRef.current);
+    if (tipFadeRef.current) clearTimeout(tipFadeRef.current);
+  }, []);
+
+  // ---------- 侧边栏内容：工具固定 + 全部元件滚动 ----------
+  const paletteContent = (
+    // 触屏设备禁用悬停 Tooltip，点击时改用底部 1.5s 提示条
+    <TooltipProvider delayDuration={150} disableHoverableContent={isTouchRef.current}>
+      {/* 工具区：固定不滚动 */}
+      <div className="flex shrink-0 flex-col items-center gap-1 border-b border-border py-1.5">
+        {TOOLS.map((t) => {
+          const Icon = TOOL_ICONS[t.id];
+          return (
+            <Tooltip key={`${t.id}:${tipOpen === t.name ? "on" : "off"}`} open={tipOpen === t.name && !tipClosing ? true : undefined}>
+              <TooltipTrigger asChild>
+                <button
+                  onClick={() => {
+                    setTool(t.id);
+                    showTip(t.name);
+                  }}
+                  aria-label={t.name}
+                  className={`flex h-10 w-10 items-center justify-center rounded-sm border transition-colors duration-150 ${
+                    tool === t.id
+                      ? "border-primary bg-primary/15 text-primary"
+                      : "border-transparent text-muted-foreground hover:border-border hover:text-foreground"
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right" sideOffset={8}>
+                <div className="text-xs font-medium">{t.name}</div>
+                <div className="mt-0.5 max-w-44 text-[11px] leading-snug text-muted-foreground">{t.hint}</div>
+              </TooltipContent>
+            </Tooltip>
+          );
+        })}
+        <Tooltip key={tipOpen === "结构" ? "struct-on" : "struct-off"} open={tipOpen === "结构" && !tipClosing ? true : undefined}>
+          <TooltipTrigger asChild>
+            <button
+              onClick={() => {
+                setStructOpen(true);
+                showTip("结构");
+              }}
+              aria-label="结构"
+              className="flex h-10 w-10 items-center justify-center rounded-sm border border-transparent text-muted-foreground transition-colors duration-150 hover:border-border hover:text-foreground"
+            >
+              <Package className="h-4 w-4" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="right" sideOffset={8}>
+            <div className="text-xs font-medium">结构</div>
+            <div className="mt-0.5 max-w-44 text-[11px] leading-snug text-muted-foreground">导入公开电路作为部件放入当前作品</div>
+          </TooltipContent>
+        </Tooltip>
+      </div>
+
+      {/* 元件区：全部元件一列排开，高度不足时出现滚动条 */}
+      <div className="no-scrollbar flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto py-1.5">
+        {CATEGORIES.map((cat, ci) => (
+          <div key={cat.id} className={`flex flex-col items-center gap-1 ${ci > 0 ? "mt-0.5 border-t border-border pt-1.5" : ""}`}>
+            {Object.values(BLOCK_DEFS)
+              .filter((d) => d.category === cat.id)
+              .map((d) => (
+                <Tooltip key={`${d.type}:${tipOpen === d.name ? "on" : "off"}`} open={tipOpen === d.name && !tipClosing ? true : undefined}>
+                  <TooltipTrigger asChild>
+                    <button
+                      onClick={() => {
+                        setBrush(d.type);
+                        setTool(null);
+                        showTip(d.name);
+                      }}
+                      aria-label={d.name}
+                      className={`relative flex h-10 w-10 items-center justify-center rounded-sm transition-colors duration-150 hover:bg-accent/60 ${
+                        brush === d.type && tool === null ? "bg-primary/15" : ""
+                      }`}
+                    >
+                      {brush === d.type && tool === null && (
+                        <span className="pointer-events-none absolute inset-[4px] rounded-[2px] ring-1 ring-primary" />
+                      )}
+                      <img
+                        src={blockIconUrl(d.type)}
+                        alt=""
+                        className="h-7 w-7"
+                      />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="right" sideOffset={8}>
+                    <div className="text-xs font-medium">{d.name}</div>
+                    <div className="mt-0.5 max-w-44 text-[11px] leading-snug text-muted-foreground">{d.hint}</div>
+                  </TooltipContent>
+                </Tooltip>
+              ))}
+          </div>
+        ))}
+      </div>
+    </TooltipProvider>
+  );
 
   const simContent = (
     <div className="space-y-5">
-      <section className="space-y-2">
-        <h3 className="flex items-center gap-2 text-sm font-semibold">
-          <Play className="h-4 w-4 text-emerald-400" /> 仿真控制
-        </h3>
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => (simRunning ? stopSim() : startSim("run"))}
-            className={cn(
-              "flex items-center justify-center gap-1.5 rounded-md border px-2 py-2 text-xs font-medium transition-colors",
-              simRunning
-                ? "border-red-500/40 bg-red-500/15 text-red-300 hover:bg-red-500/25"
-                : "border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25",
-            )}
+      {/* 模拟控制 + 调试模式入口 */}
+      <div>
+        <div className="label-caps mb-2 flex items-center gap-2">
+          模拟
+          <span className={`inline-block h-2 w-2 rounded-full ${running ? "pulse-dot bg-signal text-signal" : "bg-muted-foreground/40"}`} />
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          <Button
+            size="sm"
+            variant="default"
+            className="h-10"
+            onClick={() => setRunning((r) => !r)}
+            title={running ? "暂停模拟（空格）" : "继续模拟（空格）"}
           >
-            {simRunning ? (
-              <>
-                <Square className="h-3.5 w-3.5" /> 停止
-              </>
-            ) : (
-              <>
-                <Play className="h-3.5 w-3.5" /> 运行
-              </>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={stepOnce}
-            className="flex items-center justify-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted"
-          >
-            <StepForward className="h-3.5 w-3.5" /> 单步
-          </button>
+            {running ? <Pause className="mr-1 h-4 w-4" /> : <Play className="mr-1 h-4 w-4" />}
+            {running ? "暂停" : "继续"}
+          </Button>
+          <Button size="sm" variant="secondary" className="h-10" onClick={() => setDebugEntryOpen(true)}>
+            <Bug className="mr-1 h-4 w-4" /> 调试模式
+          </Button>
         </div>
-        <div>
-          <div className="mb-1 flex items-center justify-between text-[11px] text-muted-foreground">
-            <span className="flex items-center gap-1">
-              <Clock3 className="h-3 w-3" /> 速度
-            </span>
-            <span>{TICK_SECONDS[simSpeed]}s / tick</span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={TICK_SECONDS.length - 1}
-            value={simSpeed}
-            onChange={(e) => setSimSpeed(Number(e.target.value))}
-            className="w-full accent-red-500"
-          />
-        </div>
-        <div className="rounded-md border border-border bg-muted/30 p-2 text-[11px] text-muted-foreground">
-          {simRunning ? (
-            <>
-              <p>
-                Tick <span className="font-mono text-foreground">{simTick}</span>
-                {" · "}
-                {ticksToTime(simTick)}
-              </p>
-              {simStats && (
-                <p className="mt-1">
-                  活动 {simStats.active} · 变更 {simStats.changed}
-                </p>
-              )}
-            </>
-          ) : (
-            <p>运行仿真可实时观察信号传播与器件状态。</p>
-          )}
-        </div>
-      </section>
+        <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">
+          空格键同样可暂停/继续；调试模式会停止模拟、锁定电路布局（不可放置/擦除/改状态），可逐 tick 步进、记录并回放历史状态。
+        </p>
+      </div>
 
-      <section className="space-y-2">
-        <h3 className="flex items-center gap-2 text-sm font-semibold">
-          <Bug className="h-4 w-4 text-amber-400" /> 调试
-        </h3>
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => setDebugMode((v) => !v)}
-            className={cn(
-              "flex items-center justify-center gap-1.5 rounded-md border px-2 py-2 text-xs font-medium transition-colors",
-              debugMode
-                ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
-                : "border-border bg-muted/40 text-muted-foreground hover:bg-muted",
-            )}
-          >
-            <Bug className="h-3.5 w-3.5" /> 调试模式
-          </button>
-          <button
-            type="button"
-            onClick={resumeDebug}
-            disabled={debugState === "off"}
-            className="flex items-center justify-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted disabled:opacity-40"
-          >
-            <Play className="h-3.5 w-3.5" /> 继续
-          </button>
+      <div>
+        <div className="label-caps mb-2 flex items-center gap-1"><Layers className="h-3 w-3" /> 图层 Y = {layer}</div>
+        <div className="flex items-center gap-2">
+          <Button size="sm" variant="secondary" className="h-10 flex-1" disabled={layer <= 0} onClick={() => setLayer((l) => Math.max(0, l - 1))} title="下一层 [">
+            <ChevronDown className="h-4 w-4" /> 下层 [
+          </Button>
+          <Button size="sm" variant="secondary" className="h-10 flex-1" disabled={layer >= MAX_LAYER} onClick={() => setLayer((l) => Math.min(MAX_LAYER, l + 1))} title="上一层 ]">
+            <ChevronUp className="h-4 w-4" /> 上层 ]
+          </Button>
         </div>
-        <div>
-          <div className="mb-1 flex items-center justify-between text-[11px] text-muted-foreground">
-            <span className="flex items-center gap-1">
-              <Timer className="h-3 w-3" /> 断点 tick
-            </span>
-          </div>
-          <input
-            type="number"
-            min={0}
-            value={breakAt}
-            onChange={(e) => setBreakAt(Math.max(0, Number(e.target.value) || 0))}
-            className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs outline-none focus:border-red-500/60"
-          />
-        </div>
-        <button
-          type="button"
-          onClick={() => startSim("breakpoint")}
-          className="flex w-full items-center justify-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted"
-        >
-          <Zap className="h-3.5 w-3.5" /> 运行到断点
-        </button>
-      </section>
-
-      <section className="space-y-2">
-        <h3 className="flex items-center gap-2 text-sm font-semibold">
-          <Cpu className="h-4 w-4 text-sky-400" /> 方块清单
-        </h3>
-        <input
-          type="text"
-          value={invFilter}
-          onChange={(e) => setInvFilter(e.target.value)}
-          placeholder="搜索方块…"
-          className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs outline-none placeholder:text-muted-foreground/60 focus:border-red-500/60"
-        />
-        <div className="max-h-48 space-y-1 overflow-y-auto pr-1">
-          {filteredInventory.length === 0 ? (
-            <p className="py-3 text-center text-[11px] text-muted-foreground">
-              暂无方块
-            </p>
-          ) : (
-            filteredInventory.map((item) => {
-              const def = registryRef.current.get(item.id);
-              const sig: Signal = def?.signal ?? "off";
+        <div className="mt-2 flex items-center gap-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 w-7 shrink-0 p-0"
+            disabled={layerPage <= 0}
+            onClick={() => setLayerPage((p) => Math.max(0, p - 1))}
+            title="上一页层号"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </Button>
+          <div className="flex min-w-0 flex-1 gap-1">
+            {Array.from({ length: Math.min(8, MAX_LAYER + 1 - layerPage * 8) }, (_, i) => {
+              const n = layerPage * 8 + i;
               return (
-                <div
-                  key={item.id}
-                  className="flex items-center gap-2 rounded-md border border-border/60 bg-muted/20 px-2 py-1.5 text-xs"
+                <button
+                  key={n}
+                  onClick={() => setLayer(n)}
+                  className={`h-7 min-w-0 flex-1 rounded-sm border text-[10px] transition-colors duration-150 ${layer === n ? "border-primary bg-primary/15 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}
                 >
-                  <span
-                    className={cn(
-                      "h-2 w-2 shrink-0 rounded-full",
-                      STATUS_DOT[sig],
-                    )}
-                  />
-                  <span className="min-w-0 flex-1 truncate">
-                    {blockName(item.id)}
-                  </span>
-                  <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                    ×{item.count}
-                  </span>
-                </div>
+                  {n}
+                </button>
               );
-            })
-          )}
-        </div>
-      </section>
-
-      {debugMode && (
-        <section className="space-y-2">
-          <h3 className="flex items-center gap-2 text-sm font-semibold">
-            <FileText className="h-4 w-4 text-violet-400" /> 调试日志
-          </h3>
-          <div className="max-h-40 space-y-0.5 overflow-y-auto rounded-md border border-border bg-muted/20 p-2 font-mono text-[10px] text-muted-foreground">
-            {debugLog.length === 0 ? (
-              <p className="py-2 text-center">暂无日志</p>
-            ) : (
-              debugLog.map((line, i) => <p key={i}>{line}</p>)
-            )}
+            })}
           </div>
-        </section>
-      )}
-    </div>
-  );
-
-  const selCount = selectionInfo.count;
-
-  return (
-    <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
-      {/* 顶栏 */}
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-card px-2 sm:gap-3 sm:px-4">
-        <button
-          type="button"
-          onClick={() => navigate("/")}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          title="返回首页"
-        >
-          <Home className="h-4 w-4" />
-        </button>
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <Workflow className="h-4 w-4 shrink-0 text-red-500" />
-          <input
-            type="text"
-            value={nameDraft}
-            onChange={(e) => setNameDraft(e.target.value)}
-            onBlur={() => {
-              const next = nameDraft.trim() || "未命名电路";
-              setNameDraft(next);
-              setName(next);
-              const world = worldRef.current;
-              if (world) {
-                world.data.name = next;
-                scheduleAutoSave();
-              }
-            }}
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 w-7 shrink-0 p-0"
+            disabled={layerPage >= Math.floor(MAX_LAYER / 8)}
+            onClick={() => setLayerPage((p) => Math.min(Math.floor(MAX_LAYER / 8), p + 1))}
+            title="下一页层号"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+        <div className="mt-1.5 flex items-center gap-1.5">
+          <Input
+            value={layerInput}
+            onChange={(e) => setLayerInput(e.target.value.replace(/[^\d]/g, "").slice(0, 3))}
             onKeyDown={(e) => {
               if (e.key === "Enter") (e.target as HTMLInputElement).blur();
             }}
-            className="min-w-0 flex-1 rounded-md bg-transparent px-1 py-0.5 text-sm font-medium outline-none transition-colors hover:bg-muted/60 focus:bg-muted/60 sm:max-w-xs"
+            onBlur={() => {
+              const n = parseInt(layerInput, 10);
+              if (!Number.isNaN(n)) setLayer(Math.max(0, Math.min(MAX_LAYER, n)));
+              else setLayerInput(String(layer));
+            }}
+            className="h-7 flex-1 px-2 text-center font-mono text-[11px]"
+            aria-label="输入层号"
           />
-          {savedAt && (
-            <span className="hidden shrink-0 text-[11px] text-muted-foreground md:inline">
-              已自动保存 {savedAt}
-            </span>
-          )}
+          <span className="shrink-0 text-[10px] text-muted-foreground">/ {MAX_LAYER} · Enter 跳转</span>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <span
-            className={cn(
-              "mr-1 hidden items-center gap-1 text-[11px] sm:flex",
-              cloudState === "saved"
-                ? "text-emerald-400"
-                : cloudState === "saving"
-                  ? "text-amber-400"
-                  : "text-muted-foreground",
-            )}
-            title={
-              cloudState === "saved"
-                ? "已连接云端"
-                : cloudState === "saving"
-                  ? "正在保存"
-                  : "本地模式"
-            }
-          >
-            {cloudState === "saved" ? (
-              <Cloud className="h-3.5 w-3.5" />
-            ) : (
-              <CloudOff className="h-3.5 w-3.5" />
-            )}
-          </span>
-          <button
-            type="button"
-            onClick={performUndo}
-            disabled={!canUndo}
-            className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-30"
-            title="撤销 (Ctrl+Z)"
-          >
-            <Undo2 className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={performRedo}
-            disabled={!canRedo}
-            className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-30"
-            title="重做 (Ctrl+Y)"
-          >
-            <Redo2 className="h-4 w-4" />
-          </button>
-          <div className="mx-1 h-5 w-px bg-border" />
-          <button
-            type="button"
-            onClick={() => setHistoryOpen(true)}
-            className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            title="版本历史"
-          >
-            <History className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setStructuresOpen(true)}
-            className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            title="我的结构"
-          >
-            <Layers className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const world = worldRef.current;
-              if (!world) return;
-              const doc = docFromCircuit(world.data, world.blocks);
-              exportStructure(doc, `${name || "电路"}.json`);
-              pushLog("已导出结构文件");
-            }}
-            className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            title="导出结构"
-          >
-            <Download className="h-4 w-4" />
-          </button>
-          <label
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            title="导入结构"
-          >
-            <Upload className="h-4 w-4" />
-            <input
-              type="file"
-              accept=".json,application/json"
-              className="hidden"
-              onChange={async (e) => {
-                const file = e.target.files?.[0];
-                e.target.value = "";
-                if (!file) return;
-                try {
-                  const doc = await readStructureFile(file);
-                  lastStructureRef.current = doc;
-                  rendererRef.current?.previewStructure(doc);
-                  toast.success(`已导入结构 ${doc.name}`);
-                } catch (err) {
-                  toast.error(
-                    err instanceof Error ? err.message : "导入失败",
-                  );
-                }
-              }}
-            />
-          </label>
-          <button
-            type="button"
-            onClick={() => {
-              const renderer = rendererRef.current;
-              if (!renderer) return;
-              exportImage(renderer.engine, renderer.scene, name || "电路");
-              pushLog("已导出截图");
-            }}
-            className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            title="导出截图"
-          >
-            <Camera className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const next = theme === "dark" ? "light" : "dark";
-              setTheme(next);
-            }}
-            className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            title="切换主题"
-          >
-            <Eye className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={async () => {
-              const world = worldRef.current;
-              if (!world) return;
-              setSaving(true);
-              setCloudState("saving");
-              try {
-                const doc = docFromCircuit(world.data, world.blocks);
-                doc.name = name;
-                const payload = serializeCircuit(world.data, world.blocks);
-                payload.name = name;
-                if (circuitId) {
-                  await trpcClient.circuits.update.mutate({
-                    id: circuitId,
-                    name,
-                    data: payload,
-                  });
-                } else {
-                  const created = await trpcClient.circuits.create.mutate({
-                    name,
-                    description: "",
-                    sizeX: world.data.sizeX,
-                    sizeY: world.data.sizeY,
-                    sizeZ: world.data.sizeZ,
-                    data: payload,
-                  });
-                  if (created?.id) {
-                    navigate(`/editor/${created.id}`, { replace: true });
-                  }
-                }
-                setCloudState("saved");
-                pushLog("已保存到云端");
-                toast.success("保存成功");
-              } catch {
-                setCloudState("error");
-                persistLocal();
-                toast.warning("云端保存失败，已保存到本地");
-              } finally {
-                setSaving(false);
-              }
-            }}
-            className="ml-1 flex h-8 items-center gap-1.5 rounded-md bg-red-600 px-3 text-xs font-medium text-white transition-colors hover:bg-red-500 disabled:opacity-50"
-          >
-            {saving ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Save className="h-3.5 w-3.5" />
-            )}
-            <span className="hidden sm:inline">保存</span>
-          </button>
+        <p className="mt-1.5 text-[11px] text-muted-foreground">下方各层以残影显示，越远越淡（每远一层透明度减半）；红石粉可跨层连接。</p>
+      </div>
+
+      <div>
+        <div className="label-caps mb-2">编辑</div>
+        <div className="grid grid-cols-2 gap-1">
+          <Button size="sm" variant="secondary" className="h-10" disabled={readOnly || undoCount === 0} onClick={doUndo}>
+            <Undo2 className="mr-1 h-3.5 w-3.5" /> 撤销
+          </Button>
+          <Button size="sm" variant="secondary" className="h-10" disabled={readOnly || redoCount === 0} onClick={doRedo}>
+            <Redo2 className="mr-1 h-3.5 w-3.5" /> 重做
+          </Button>
         </div>
+
+        {/* 朝向提示：修改已放入元件的方向在属性弹窗中（鼠标工具右键） */}
+        <p className="mt-2 text-center text-[10px] leading-snug text-muted-foreground">
+          {BLOCK_DEFS[brush].directional
+            ? `${brushDef.name}朝${FACING_NAMES[facing]} · R 旋转 · 右键元件可详细编辑`
+            : "鼠标工具右键元件可查看/编辑属性"}
+        </p>
+
+        {brush === "torch" && (
+          <button
+            onClick={() => !readOnly && setTorchWall((v) => !v)}
+            disabled={readOnly}
+            className="mt-2 flex w-full items-center justify-between rounded-sm border border-border bg-card px-2.5 py-2 text-left transition-colors duration-150 hover:border-accent"
+          >
+            <span className="text-[11px] text-foreground">{torchWall ? "依附侧墙" : "立于地面"}</span>
+            <span className="text-[10px] text-muted-foreground">空格切换</span>
+          </button>
+        )}
+      </div>
+
+      <div className="rounded-sm border border-border bg-card p-2 text-[11px] leading-relaxed text-muted-foreground">
+        <div className="mb-1 text-foreground">已知简化</div>
+        活塞不推动方块 · 无准连通(QC) · 1RT = 0.1s
+      </div>
+    </div>
+  );
+
+  // ---------- 加载态 ----------
+  if (circuitId != null && circuitQuery.isLoading) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-background">
+        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+      </div>
+    );
+  }
+  if (circuitId != null && circuitQuery.isError) {
+    return (
+      <div className="flex h-screen flex-col items-center justify-center gap-4 bg-background">
+        <p className="text-muted-foreground">电路不存在或未公开</p>
+        <Button asChild variant="secondary"><Link to="/">返回首页</Link></Button>
+      </div>
+    );
+  }
+
+  const saveButton = readOnly ? (
+    <Button size="sm" onClick={() => (isAuthenticated ? setCloneOpen(true) : navigate("/login"))}>
+      <Copy className="mr-1 h-4 w-4" /> 克隆此电路
+    </Button>
+  ) : (
+    <Button size="sm" onClick={() => (isAuthenticated ? setSaveOpen(true) : navigate("/login"))} disabled={updateMutation.isPending || createMutation.isPending}>
+      <Save className="mr-1 h-4 w-4" /> {circuitId == null ? "保存" : dirty ? "保存*" : "保存"}
+    </Button>
+  );
+
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-background">
+      {/* 顶栏 */}
+      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-card px-3">
+        <Link to="/" className="flex h-9 w-9 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground" aria-label="返回">
+          <ArrowLeft className="h-4 w-4" />
+        </Link>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span className="truncate text-sm font-medium">{name}</span>
+            {isPublic && <Globe className="h-3.5 w-3.5 shrink-0 text-signal" />}
+            {readOnly && <span className="shrink-0 rounded-sm border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">只读</span>}
+          </div>
+          <div className="truncate text-[10px] text-muted-foreground">{hoverInfo}</div>
+        </div>
+        <span className="hidden font-pixel text-[10px] text-primary/80 sm:block">REDSTONE LAB</span>
+        <Button size="sm" variant="secondary" onClick={doExport} title="导出为本地 JSON 文件">
+          <Download className="h-4 w-4 sm:mr-1" /> <span className="hidden sm:inline">导出</span>
+        </Button>
+        {saveButton}
       </header>
 
-      {/* 调试顶栏 */}
+      {/* 调试模式顶栏：停止模拟后接管顶部，控件集中在此 */}
       {debugMode && (
-        <div className="flex h-9 shrink-0 items-center gap-3 border-b border-amber-500/30 bg-amber-500/10 px-3 text-[11px] text-amber-200">
-          <span className="flex items-center gap-1 font-medium">
-            <Bug className="h-3.5 w-3.5" /> 调试模式
+        <div className="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-primary/40 bg-card px-3 py-1.5">
+          <span className="flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-primary">
+            <Bug className="h-3.5 w-3.5" /> 调试模式 · {running ? "运行中" : "已暂停"}
           </span>
-          <span>
-            状态：
-            {debugState === "off"
-              ? "运行中"
-              : debugState === "step"
-                ? "单步"
-                : `断点 @ ${debugRef.current.breakAt}`}
+          <div className="h-5 w-px shrink-0 bg-border" />
+          <Button size="sm" variant="default" className="h-8 shrink-0" onClick={() => { if (!running) resumeRealWorld(); setRunning((r) => !r); }} title={running ? "暂停" : "继续运行"}>
+            {running ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+          </Button>
+          <Button size="sm" variant="secondary" className="h-8 shrink-0" onClick={stepOnce} title="单步 1 tick">
+            <SkipForward className="h-3.5 w-3.5" />
+          </Button>
+          <Button size="sm" variant="secondary" className="h-8 shrink-0" onClick={resetSim} title="复位到初始状态">
+            <Square className="h-3.5 w-3.5" />
+          </Button>
+          <div className="flex h-8 shrink-0 items-center gap-1">
+            {[1, 10, 20].map((s) => (
+              <button
+                key={s}
+                onClick={() => setSpeed(s)}
+                className={`h-7 rounded-sm border px-2 text-[11px] transition-colors ${speed === s ? "border-primary bg-primary/15 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}
+              >
+                {s}t/s
+              </button>
+            ))}
+          </div>
+          <div className="h-5 w-px shrink-0 bg-border" />
+          <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+            TICK <span className="text-foreground">{recording ? viewTick : tickDisplay}</span>
+            {recording && snapsRef.current.length > 0 && (
+              <span className="text-muted-foreground/70"> / {snapsRef.current[snapsRef.current.length - 1].tick}</span>
+            )}
           </span>
-          <span className="text-amber-200/70">
-            编辑已锁定，退出调试模式后继续编辑
-          </span>
-          <button
-            type="button"
-            onClick={() => setDebugMode(false)}
-            className="ml-auto flex items-center gap-1 rounded-md border border-amber-500/40 px-2 py-0.5 transition-colors hover:bg-amber-500/20"
+          <span
+            className={`shrink-0 rounded-sm border px-1.5 py-0.5 font-mono text-[10px] leading-none ${
+              frameStatic ? "border-border text-muted-foreground" : "border-signal/60 bg-signal/10 text-signal"
+            }`}
+            title={frameStatic ? "静态帧：所有元件状态与上一帧相同" : "动态帧：有元件状态相对上一帧发生变化"}
           >
-            <X className="h-3 w-3" /> 退出
-          </button>
+            {frameStatic ? "静态" : "动态"}
+          </span>
+          {recording && snapsRef.current.length > 0 && !running && (
+            <div className="flex min-w-40 flex-1 items-center gap-2">
+              <Slider
+                className="min-w-24 flex-1"
+                min={0}
+                max={snapsRef.current[snapsRef.current.length - 1].tick}
+                step={1}
+                value={[viewTick]}
+                onValueChange={([v]) => scrubTo(v)}
+              />
+            </div>
+          )}
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {recording && <span className="text-[10px] text-signal">● 记录中</span>}
+            <Button size="sm" variant="ghost" className="h-8 shrink-0 text-muted-foreground" onClick={exitDebug}>
+              <XIcon className="mr-1 h-3.5 w-3.5" /> 退出调试
+            </Button>
+          </div>
         </div>
       )}
 
-      {/* 主体 */}
       <div className="flex min-h-0 flex-1">
-        {/* 左侧工具栏 */}
-        <aside className="flex w-12 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-border bg-card py-2">
-          {MODES.map((m) => {
-            const Icon = m.icon;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => switchMode(m.id)}
-                className={cn(
-                  "flex h-9 w-9 items-center justify-center rounded-md transition-colors",
-                  mode === m.id
-                    ? "bg-red-600 text-white"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                )}
-                title={`${m.name}模式`}
-              >
-                <Icon className="h-4 w-4" />
-              </button>
-            );
-          })}
-          <div className="my-1 h-px w-6 bg-border" />
-          {TOOL_OPTIONS.map((t) => {
-            const active = tool === t.id && mode === "build";
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => {
-                  setTool(t.id);
-                  if (mode !== "build") switchMode("build");
-                }}
-                className={cn(
-                  "flex h-9 w-9 items-center justify-center rounded-md text-[10px] transition-colors",
-                  active
-                    ? "bg-red-600/90 text-white"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                )}
-                title={t.name}
-              >
-                {t.id === 0 ? (
-                  <Eraser className="h-4 w-4" />
-                ) : t.id === 1 ? (
-                  <Square className="h-4 w-4" />
-                ) : t.id === 2 ? (
-                  <Slash className="h-4 w-4" />
-                ) : t.id === 3 ? (
-                  <Zap className="h-4 w-4" />
-                ) : t.id === 4 ? (
-                  <Lamp className="h-4 w-4" />
-                ) : t.id === 5 ? (
-                  <CircleDot className="h-4 w-4" />
-                ) : (
-                  <Grid3X3 className="h-4 w-4" />
-                )}
-              </button>
-            );
-          })}
-          <div className="my-1 h-px w-6 bg-border" />
-          <button
-            type="button"
-            onClick={() => {
-              setGridVisible((prev) => {
-                const next = !prev;
-                rendererRef.current?.setGridVisible(next);
-                return next;
-              });
-            }}
-            className={cn(
-              "flex h-9 w-9 items-center justify-center rounded-md transition-colors",
-              gridVisible
-                ? "text-foreground"
-                : "text-muted-foreground/50 hover:bg-muted",
-            )}
-            title="切换网格 (G)"
-          >
-            <Grid3X3 className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              measureRef.current = measureRef.current ? null : { x: 0, z: 0 };
-              measureFromRef.current = hoverRef.current;
-              if (!measureRef.current) setMeasureInfo(null);
-            }}
-            className={cn(
-              "flex h-9 w-9 items-center justify-center rounded-md transition-colors",
-              measureInfo?.show
-                ? "bg-sky-600 text-white"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground",
-            )}
-            title="测量 (M)"
-          >
-            <ArrowRight className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setTool(-1 as ToolId);
-              if (mode !== "build") switchMode("build");
-              if (!lastStructureRef.current) {
-                toast.info("尚无最近结构，可先从选区保存或导入");
-              }
-            }}
-            className={cn(
-              "flex h-9 w-9 items-center justify-center rounded-md transition-colors",
-              tool === (-1 as ToolId)
-                ? "bg-violet-600 text-white"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground",
-            )}
-            title="放置最近结构"
-          >
-            <Copy className="h-4 w-4" />
-          </button>
-          <div className="mt-auto flex flex-col items-center gap-1">
-            <button
-              type="button"
-              onClick={() =>
-                setLayer((prev) =>
-                  Math.min((worldRef.current?.data.sizeY ?? 32) - 1, prev + 1),
-                )
-              }
-              className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              title="上一层 (PageUp)"
-            >
-              <ArrowUp className="h-3.5 w-3.5" />
-            </button>
-            <span className="font-mono text-[10px] text-muted-foreground">
-              Y{layer}
-            </span>
-            <button
-              type="button"
-              onClick={() => setLayer((prev) => Math.max(0, prev - 1))}
-              className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              title="下一层 (PageDown)"
-            >
-              <ArrowDown className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </aside>
+        {/* 左侧边栏：工具 + 全部元件，常驻窄栏，放不下时内部滚动；调试模式收起 */}
+        {!debugMode && (
+          <aside className="flex w-12 shrink-0 flex-col border-r border-border bg-card">
+            {paletteContent}
+          </aside>
+        )}
 
-        {/* 画布区域 */}
-        <div ref={viewportRef} className="relative min-w-0 flex-1">
-          {bootError ? (
-            <div className="flex h-full items-center justify-center">
-              <div className="max-w-sm rounded-lg border border-red-500/40 bg-red-500/10 p-6 text-center">
-                <p className="mb-2 text-sm font-medium text-red-300">
-                  初始化失败
-                </p>
-                <p className="text-xs text-muted-foreground">{bootError}</p>
-                <button
-                  type="button"
-                  onClick={() => window.location.reload()}
-                  className="mt-4 rounded-md bg-red-600 px-4 py-2 text-xs font-medium text-white hover:bg-red-500"
-                >
-                  重新加载
-                </button>
-              </div>
+        {/* 画布 */}
+        <div ref={wrapRef} className="relative min-w-0 flex-1">
+          <canvas
+            ref={canvasRef}
+            className="editor-canvas absolute inset-0 cursor-crosshair"
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerCancel={onPointerUp}
+            onPointerLeave={() => (hoverRef.current = null)}
+            onWheel={onWheel}
+            onContextMenu={(e) => e.preventDefault()}
+          />
+          {readOnly && (
+            <div className="pointer-events-none absolute left-3 top-3 rounded-sm border border-border bg-card/90 px-2 py-1 text-[11px] text-muted-foreground">
+              只读预览 · 克隆后可编辑；交互工具仍可扳动拉杆
             </div>
-          ) : (
-            <>
-              <canvas ref={canvasRef} className="block h-full w-full touch-none" />
-              {!booted && (
-                <div className="absolute inset-0 flex items-center justify-center bg-background/80">
-                  <div className="flex flex-col items-center gap-3">
-                    <Loader2 className="h-8 w-8 animate-spin text-red-500" />
-                    <p className="text-sm text-muted-foreground">
-                      正在初始化编辑器…
-                    </p>
-                  </div>
-                </div>
-              )}
-              {/* 悬浮信息 */}
-              {hoverInfo.show && (
-                <div
-                  className="pointer-events-none absolute z-10 rounded-md border border-border bg-card/95 px-2 py-1 text-[11px] shadow-lg backdrop-blur"
-                  style={{
-                    left: Math.min(hoverInfo.screenX + 12, window.innerWidth - 180),
-                    top: Math.max(hoverInfo.screenY - 28, 4),
-                  }}
-                >
-                  {hoverInfo.text}
-                </div>
-              )}
-              {measureInfo?.show && (
-                <div
-                  className="pointer-events-none absolute z-10 rounded-md border border-sky-500/50 bg-sky-500/15 px-2 py-1 text-[11px] text-sky-200 shadow-lg backdrop-blur"
-                  style={{
-                    left: measureInfo.screenX + 12,
-                    top: measureInfo.screenY - 28,
-                  }}
-                >
-                  距离 {measureInfo.dist} 格
-                </div>
-              )}
-              {/* 模式提示 */}
-              <div className="pointer-events-none absolute left-3 top-3 z-10 max-w-[70%] rounded-md border border-border bg-card/90 px-2.5 py-1.5 text-[11px] text-muted-foreground shadow backdrop-blur">
-                <span className="mr-1.5 font-medium text-foreground">
-                  {MODES.find((m) => m.id === mode)?.name}
-                </span>
-                {MODE_HINTS[mode]}
-              </div>
-              {/* 相机预设 */}
-              <div className="absolute right-3 top-3 z-10 flex gap-1">
-                {PRESET_KEYS.map((p) => (
-                  <button
-                    key={p.key}
-                    type="button"
-                    onClick={() => cameraCtlRef.current?.applyPreset(p.preset)}
-                    className="flex h-7 w-7 items-center justify-center rounded-md border border-border bg-card/90 text-[10px] font-medium text-muted-foreground shadow backdrop-blur transition-colors hover:bg-muted hover:text-foreground"
-                    title={`视角 ${p.preset} (${p.key})`}
-                  >
-                    {p.preset === "front"
-                      ? "前"
-                      : p.preset === "side"
-                        ? "侧"
-                        : "顶"}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const world = worldRef.current;
-                    if (world) rendererRef.current?.focusWorld(world.data);
-                  }}
-                  className="flex h-7 items-center justify-center rounded-md border border-border bg-card/90 px-2 text-[10px] font-medium text-muted-foreground shadow backdrop-blur transition-colors hover:bg-muted hover:text-foreground"
-                  title="重置视角"
-                >
-                  重置
-                </button>
-              </div>
-              {/* 底部状态条 */}
-              <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex items-center gap-2 rounded-md border border-border bg-card/90 px-2.5 py-1.5 text-[11px] text-muted-foreground shadow backdrop-blur">
-                <span className="flex items-center gap-1">
-                  <MousePointer2 className="h-3 w-3" />
-                  {hoverRef.current
-                    ? `(${hoverRef.current.x}, ${layer}, ${hoverRef.current.z})`
-                    : "—"}
-                </span>
-                {selCount > 0 && (
-                  <span className="flex items-center gap-1 text-sky-300">
-                    <SquareDashed className="h-3 w-3" /> 已选 {selCount}
-                  </span>
-                )}
-                {hasClipboard && (
-                  <span className="flex items-center gap-1 text-violet-300">
-                    <Copy className="h-3 w-3" /> 剪贴板
-                  </span>
-                )}
-                {simRunning && (
-                  <span className="flex items-center gap-1 text-emerald-300">
-                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-                    仿真中
-                  </span>
-                )}
-              </div>
-              {/* 选区操作浮条 */}
-              {selCount > 0 && (
-                <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-md border border-border bg-card/95 px-1.5 py-1 shadow-lg backdrop-blur">
-                  <button
-                    type="button"
-                    onClick={() => copySelection(false)}
-                    className="pointer-events-auto flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  >
-                    <Copy className="h-3 w-3" /> 复制
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => copySelection(true)}
-                    className="pointer-events-auto flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  >
-                    <Slash className="h-3 w-3" /> 剪切
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const hover = hoverRef.current;
-                      if (hover)
-                        pasteClipboard({
-                          x: hover.x,
-                          y: layer,
-                          z: hover.z,
-                        });
-                    }}
-                    disabled={!hasClipboard}
-                    className="pointer-events-auto flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
-                  >
-                    <Paintbrush className="h-3 w-3" /> 粘贴
-                  </button>
-                  <button
-                    type="button"
-                    onClick={saveStructure}
-                    className="pointer-events-auto flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  >
-                    <FilePlus2 className="h-3 w-3" /> 存为结构
-                  </button>
-                  <button
-                    type="button"
-                    onClick={deleteSelection}
-                    className="pointer-events-auto flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-red-300 transition-colors hover:bg-red-500/15"
-                  >
-                    <Trash2 className="h-3 w-3" /> 删除
-                  </button>
-                  <button
-                    type="button"
-                    onClick={clearSelection}
-                    className="pointer-events-auto flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </div>
-              )}
-              {/* 幽灵预览提示 */}
-              {ghostOn && (
-                <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-md border border-border bg-card/95 px-2.5 py-1 text-[11px] text-muted-foreground shadow-lg backdrop-blur">
-                  {ghostRef.current?.valid
-                    ? ghostRef.current.id === -1
-                      ? "点击放置结构，拖动调整位置"
-                      : "点击放置，Shift+点击高空放置"
-                    : (ghostRef.current?.reason ?? "无法放置")}
-                </div>
-              )}
-            </>
+          )}
+          {tool === "select" && selCount > 0 && (
+            <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-sm border border-primary/50 bg-card/90 px-3 py-1.5 text-[11px] text-muted-foreground backdrop-blur">
+              已选 <span className="text-foreground">{selCount}</span> 个元件 · 拖动移动 · Ctrl+C/X/V 复制剪切粘贴 · Del 清空 · Esc 取消
+            </div>
+          )}
+          {ghostOn && (
+            <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-sm border border-signal/50 bg-card/90 px-3 py-1.5 text-[11px] text-muted-foreground backdrop-blur">
+              {ghostInfo ? <span className="block text-center">{ghostInfo}</span> : null}
+              {ghostInfo ? "点击放下 · Esc 取消" : "粘贴预览 · 点击或 Ctrl+V 放下 · Esc 取消"}
+            </div>
           )}
         </div>
 
@@ -2624,256 +1837,188 @@ export default function Editor({ circuitId: circuitIdProp }: EditorProps = {}) {
         )}
       </div>
 
-      {/* 版本历史抽屉 */}
-      {historyOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/50" onClick={() => setHistoryOpen(false)}>
-          <div
-            className="h-full w-full max-w-sm overflow-y-auto border-l border-border bg-card p-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-sm font-semibold">
-                <History className="h-4 w-4 text-red-500" /> 版本历史
-              </h2>
-              <button
-                type="button"
-                onClick={() => setHistoryOpen(false)}
-                className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            {!cloudOk ? (
-              <p className="py-8 text-center text-xs text-muted-foreground">
-                云端不可用，无法读取历史版本
-              </p>
-            ) : !circuitId ? (
-              <p className="py-8 text-center text-xs text-muted-foreground">
-                保存到云端后可查看版本历史
-              </p>
-            ) : (
-              <HistoryList circuitId={circuitId} onRestore={(doc) => {
-                const world = worldRef.current;
-                if (!world) return;
-                world.restore(new Map(doc.blocks.map((b) => [key(b.x, b.y, b.z), b.id])));
-                refreshInventory();
-                pushLog(`已恢复版本：${doc.name}`);
-                setHistoryOpen(false);
-              }} />
-            )}
-          </div>
-        </div>
-      )}
+      {/* 保存对话框 */}
+      <CircuitMetaDialog
+        open={saveOpen}
+        onOpenChange={setSaveOpen}
+        title="保存电路"
+        defaults={{ name, description: desc, isPublic }}
+        pending={createMutation.isPending || updateMutation.isPending}
+        onSubmit={doSave}
+      />
+      <CircuitMetaDialog
+        open={cloneOpen}
+        onOpenChange={setCloneOpen}
+        title="克隆到我的电路"
+        defaults={{ name: `${name}（副本）`, description: desc, isPublic: false }}
+        pending={createMutation.isPending}
+        onSubmit={doClone}
+      />
 
-      {/* 结构库抽屉 */}
-      {structuresOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/50" onClick={() => setStructuresOpen(false)}>
-          <div
-            className="h-full w-full max-w-sm overflow-y-auto border-l border-border bg-card p-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-sm font-semibold">
-                <Layers className="h-4 w-4 text-violet-400" /> 我的结构
-              </h2>
-              <button
-                type="button"
-                onClick={() => setStructuresOpen(false)}
-                className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            {lastStructureRef.current && (
-              <div className="mb-4 rounded-lg border border-violet-500/40 bg-violet-500/10 p-3">
-                <p className="mb-1 text-xs font-medium text-violet-200">
-                  最近结构：{lastStructureRef.current.name}
-                </p>
-                <p className="mb-2 text-[11px] text-muted-foreground">
-                  {lastStructureRef.current.blocks.length} 个方块
-                </p>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTool(-1 as ToolId);
-                      if (mode !== "build") switchMode("build");
-                      setStructuresOpen(false);
-                      toast.info("在画布上点击以放置结构");
-                    }}
-                    className="flex h-7 items-center gap-1 rounded-md bg-violet-600 px-2.5 text-[11px] font-medium text-white hover:bg-violet-500"
-                  >
-                    <Copy className="h-3 w-3" /> 放置
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const doc = lastStructureRef.current;
-                      if (doc) exportStructure(doc, `${doc.name}.json`);
-                    }}
-                    className="flex h-7 items-center gap-1 rounded-md border border-border px-2.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
-                  >
-                    <Download className="h-3 w-3" /> 导出
-                  </button>
-                </div>
+      {/* 调试模式入口：选择是否记录每 tick 状态 */}
+      <Dialog open={debugEntryOpen} onOpenChange={setDebugEntryOpen}>
+        <DialogContent className="max-w-xs bg-card">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-sm">
+              <Bug className="h-4 w-4 text-primary" /> 进入调试模式
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-1">
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              将停止模拟、收起两侧边栏，控件移到页面顶部。默认暂停，可单步逐 tick 观察。
+            </p>
+            <button
+              onClick={() => enterDebug(true)}
+              className="w-full rounded-sm border border-border bg-background/40 p-3 text-left transition-colors hover:border-primary/60 hover:bg-primary/5"
+            >
+              <div className="text-sm font-medium">记录每一 tick 的状态</div>
+              <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                暂停时可用滑块倒回任意历史 tick 查看当时状态（最多 600 tick）
+              </div>
+            </button>
+            <button
+              onClick={() => enterDebug(false)}
+              className="w-full rounded-sm border border-border bg-background/40 p-3 text-left transition-colors hover:border-primary/60 hover:bg-primary/5"
+            >
+              <div className="text-sm font-medium">不记录，直接调试</div>
+              <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">仅暂停与单步，不回放历史</div>
+            </button>
+            <label
+              htmlFor="dbg-to-static"
+              className="flex cursor-pointer items-center gap-2.5 px-1 pt-1"
+            >
+              <Checkbox
+                id="dbg-to-static"
+                checked={simToStatic}
+                onCheckedChange={(v) => setSimToStatic(v === true)}
+              />
+              <span className="text-xs text-muted-foreground">
+                模拟到静态：进入后连续模拟，出现第一个静态帧即暂停（最多 600 tick）
+              </span>
+            </label>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" size="sm" onClick={() => setDebugEntryOpen(false)}>取消</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 结构库：导入公开电路 */}
+      {propsTarget && propsCell && (
+        <CellPropsDialog
+          key={`${propsTarget.x},${layer},${propsTarget.z}`}
+          cell={propsCell}
+          readOnly={readOnly || debugMode}
+          onApply={applyProps}
+          onClose={() => setPropsTarget(null)}
+        />
+      )}
+      <Dialog open={structOpen} onOpenChange={setStructOpen}>
+        <DialogContent className="bg-card sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>结构库 · 公开电路</DialogTitle>
+          </DialogHeader>
+          <div className="max-h-80 space-y-1.5 overflow-y-auto pr-1">
+            {structQuery.isLoading && (
+              <div className="flex items-center justify-center py-10 text-muted-foreground">
+                <Loader2 className="h-5 w-5 animate-spin" />
               </div>
             )}
-            <input
-              type="text"
-              value={structureSearch}
-              onChange={(e) => setStructureSearch(e.target.value)}
-              placeholder="搜索云端电路…"
-              className="mb-3 w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs outline-none placeholder:text-muted-foreground/60 focus:border-violet-500/60"
-            />
-            {!cloudOk ? (
-              <p className="py-8 text-center text-xs text-muted-foreground">
-                云端不可用
-              </p>
-            ) : filteredStructures.length === 0 ? (
-              <p className="py-8 text-center text-xs text-muted-foreground">
-                暂无保存的电路
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {filteredStructures.map((item) => (
-                  <div
-                    key={item.id}
-                    className="rounded-lg border border-border bg-muted/20 p-3 transition-colors hover:border-violet-500/40"
-                  >
-                    <p className="truncate text-xs font-medium">{item.name}</p>
-                    <p className="mt-0.5 text-[10px] text-muted-foreground">
-                      {item.sizeX}×{item.sizeY}×{item.sizeZ} ·{" "}
-                      {new Date(item.updatedAt).toLocaleDateString("zh-CN")}
-                    </p>
-                    <div className="mt-2 flex gap-2">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            const full = await trpcClient.circuits.get.query({
-                              id: item.id,
-                            });
-                            if (!full) return;
-                            const doc = deserializeCircuit(full.data);
-                            lastStructureRef.current = doc;
-                            rendererRef.current?.previewStructure(doc);
-                            setTool(-1 as ToolId);
-                            if (mode !== "build") switchMode("build");
-                            setStructuresOpen(false);
-                            toast.info("在画布上点击以放置结构");
-                          } catch {
-                            toast.error("加载失败");
-                          }
-                        }}
-                        className="flex h-7 items-center gap-1 rounded-md bg-violet-600 px-2.5 text-[11px] font-medium text-white hover:bg-violet-500"
-                      >
-                        <Copy className="h-3 w-3" /> 引用
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/editor/${item.id}`)}
-                        className="flex h-7 items-center gap-1 rounded-md border border-border px-2.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
-                      >
-                        <ArrowLeft className="h-3 w-3 rotate-180" /> 打开
-                      </button>
+            {structQuery.isError && <p className="py-8 text-center text-sm text-muted-foreground">加载失败</p>}
+            {structQuery.data?.items.length === 0 && (
+              <p className="py-8 text-center text-sm text-muted-foreground">还没有公开电路</p>
+            )}
+            {structQuery.data?.items.map((c) => {
+              let cells = 0;
+              let dims = "";
+              try {
+                const data = JSON.parse(c.data) as CircuitData;
+                const keys = Object.keys(data.cells ?? {});
+                cells = keys.length;
+                let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+                for (const k of keys) {
+                  const [x, , z] = parseKey(k);
+                  minX = Math.min(minX, x);
+                  maxX = Math.max(maxX, x);
+                  minZ = Math.min(minZ, z);
+                  maxZ = Math.max(maxZ, z);
+                }
+                if (cells > 0) dims = ` · ${maxX - minX + 1}×${maxZ - minZ + 1} 格`;
+              } catch { /* 忽略解析失败 */ }
+              return (
+                <button
+                  key={c.id}
+                  disabled={readOnly}
+                  onClick={() => startStructGhost(c.name, c.data)}
+                  className="flex w-full items-center gap-3 rounded-sm border border-border bg-background/40 px-3 py-2 text-left transition-colors duration-150 hover:border-primary/60 hover:bg-primary/5 disabled:opacity-50"
+                >
+                  <Package className="h-4 w-4 shrink-0 text-primary" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm">{c.name}</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {cells} 个元件{dims} · {c.views} 次浏览
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
+                </button>
+              );
+            })}
           </div>
-        </div>
-      )}
+          <p className="text-[11px] text-muted-foreground">过大的结构会等比缩小到 24 格内；底面贴合当前图层，点击画布放下。</p>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
 
-function HistoryList({
-  circuitId,
-  onRestore,
-}: {
-  circuitId: string;
-  onRestore: (doc: CircuitDoc) => void;
+function CircuitMetaDialog(props: {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  title: string;
+  defaults: { name: string; description: string; isPublic: boolean };
+  pending: boolean;
+  onSubmit: (vals: { name: string; description: string; isPublic: boolean }) => void;
 }) {
-  const [versions, setVersions] = useState<
-    Array<{ id: string; createdAt: string; note: string | null }>
-  >([]);
-  const [loading, setLoading] = useState(true);
-
+  const [name, setName] = useState(props.defaults.name);
+  const [description, setDescription] = useState(props.defaults.description);
+  const [isPublic, setIsPublic] = useState(props.defaults.isPublic);
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const list = await trpcClient.circuits.versions.query({ id: circuitId });
-        if (!cancelled) setVersions(list);
-      } catch {
-        // ignore
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [circuitId]);
-
-  if (loading) {
-    return (
-      <div className="flex justify-center py-8">
-        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
-  if (versions.length === 0) {
-    return (
-      <p className="py-8 text-center text-xs text-muted-foreground">
-        暂无历史版本
-      </p>
-    );
-  }
+    if (props.open) {
+      setName(props.defaults.name);
+      setDescription(props.defaults.description);
+      setIsPublic(props.defaults.isPublic);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.open]);
   return (
-    <div className="space-y-2">
-      {versions.map((v) => (
-        <div
-          key={v.id}
-          className="flex items-center gap-2 rounded-lg border border-border bg-muted/20 p-3"
-        >
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-medium">
-              {new Date(v.createdAt).toLocaleString("zh-CN")}
-            </p>
-            {v.note && (
-              <p className="truncate text-[10px] text-muted-foreground">
-                {v.note}
-              </p>
-            )}
+    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+      <DialogContent className="bg-card">
+        <DialogHeader>
+          <DialogTitle>{props.title}</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="ck-name">名称</Label>
+            <Input id="ck-name" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder="例如：3x3 活塞门" />
           </div>
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                const full = await trpcClient.circuits.versionData.query({
-                  id: v.id,
-                });
-                if (full) {
-                  const doc = deserializeCircuit(full.data);
-                  onRestore(doc);
-                  toast.success("已恢复该版本");
-                }
-              } catch {
-                toast.error("恢复失败");
-              }
-            }}
-            className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-border px-2.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <History className="h-3 w-3" /> 恢复
-          </button>
+          <div className="space-y-1.5">
+            <Label htmlFor="ck-desc">简介（可选）</Label>
+            <Textarea id="ck-desc" value={description} maxLength={300} onChange={(e) => setDescription(e.target.value)} rows={3} placeholder="这个电路做什么、怎么用……" />
+          </div>
+          <div className="flex items-center justify-between rounded-sm border border-border p-3">
+            <div>
+              <div className="text-sm">公开（任何人可通过链接打开）</div>
+              <div className="text-[11px] text-muted-foreground">所有人可见，可克隆</div>
+            </div>
+            <Switch checked={isPublic} onCheckedChange={setIsPublic} />
+          </div>
         </div>
-      ))}
-    </div>
+        <DialogFooter>
+          <Button variant="secondary" onClick={() => props.onOpenChange(false)}>取消</Button>
+          <Button disabled={props.pending || !name.trim()} onClick={() => props.onSubmit({ name: name.trim(), description: description.trim(), isPublic })}>
+            {props.pending && <Loader2 className="mr-1 h-4 w-4 animate-spin" />} 保存
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
-}
-
-function cloneBlocks(blocks: Map<string, number>): Map<string, number> {
-  return new Map(blocks);
 }
